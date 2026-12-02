@@ -158,19 +158,19 @@ LANGUAGES = {
         "sr_code": "fr-FR",
         "whisper_code": "fr",
         "name_en": "French (fr-FR)",
-        "end_keywords": ["prochaine video", "laissez un comentario", "a bientot", "merci d avoir regarde", "abonnez vous"]
+        "end_keywords": ["prochaine video", "laissez un commentaire", "a bientot", "merci d avoir regarde", "abonnez vous"]
     },
     "🇮🇹 Italiano (Itália)": {
         "sr_code": "it-IT",
         "whisper_code": "it",
         "name_en": "Italian (it-IT)",
-        "end_keywords": ["prossimo video", "lascia un comentario", "a presto", "grazie per aver guardato", "iscriviti"]
+        "end_keywords": ["prossimo video", "lascia un commento", "a presto", "grazie per aver guardato", "iscriviti"]
     }
 }
 
 STYLE_PRESETS = {
     "Cinematográfico Realista 4K": (
-        "Photorealistic 4K cinema B-roll footage, natural cinematic lighting, strictly authentic geography and period-accurate details, single continuous camera shot, zero text, zero signs, zero TV presenters on screen."
+        "Photorealistic 4K cinema B-roll footage, natural daylight, strictly authentic Brazilian inland geography and period-accurate details, single continuous camera shot, zero text, zero signs, zero banners, zero TV presenters on screen."
     ),
     "Cartoon 3D Pixar": (
         "High-end 3D stylized animated feature film look, vibrant colors, soft global illumination, fictional animated characters wearing strictly period-accurate clothing faithful to the story era (zero modern caps or anachronistic clothes), single continuous shot, zero text on screen."
@@ -301,8 +301,10 @@ def sanitize_visual_for_veo_safety(vis_en, is_narration_broll=False):
     s = re.sub(r'\b(?:dead|corpse|bloody|bleeding|kills|killing)\b', 'defeated', s, flags=re.IGNORECASE)
     s = re.sub(r'\blies motionless\b', 'kneels defeated on the ground', s, flags=re.IGNORECASE)
     if is_narration_broll:
-        s = re.sub(r'\b(?:snow|snowy|snowfall|blizzard|icy|freezing winter)\b', 'misty highland morning', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(?:snow|snowy|snowfall|blizzard|icy|freezing winter|frosted)\b', 'misty green coffee hills at dawn', s, flags=re.IGNORECASE)
         s = re.sub(r'\b(?:TV presenter|news anchor|host speaking|youtuber|pointing at map|thumbs up|subscribe button)\b', 'cinematic B-roll view', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(?:wooden sign|welcome sign|road sign|billboard|banner with text|family watching TV|signing document|writing in notebook)\b', 'scenic small-town street and local workshop view', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(?:heavy black smoke|polluting smokestacks|smog)\b', 'clean modern textile workshop', s, flags=re.IGNORECASE)
     return re.sub(r'\s+', ' ', s).strip()
 
 def fix_pronunciation(text, lang_label):
@@ -639,7 +641,7 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
         shutil.rmtree(work_dir, ignore_errors=True)
     return "\n\n".join(blocks), dur, num_chunks
 
-# ======= TRAVA UNIVERSAL v3.5: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
+# ======= TRAVA UNIVERSAL v3.6: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
 def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
     clean_key = api_key.strip() if api_key else ""
     if not clean_key:
@@ -649,10 +651,10 @@ def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
         f"Determine if this video features:\n"
         f"(A) Specific recurring characters (biblical/historical figures, protagonists), OR\n"
         f"(B) A specific dish, recipe, food item, product, vehicle, or central object (e.g., Brazilian bright-orange blender carrot cake with chocolate topping, a specific gadget, car, or craft).\n"
-        f"- If NEITHER (e.g., general city comparison, geography, nature documentary with multiple places): output ONLY the word NONE.\n"
+        f"- If NEITHER (e.g., city comparison, town profile, geography, nature documentary with multiple places): output ONLY the word NONE.\n"
         f"- If YES (A or B): write ONE concise English Visual Lock Sheet (max 42 words) defining the EXACT unchanging visual identity:\n"
         f"  * For characters: exact hairstyle, hair color, skin tone, age, biological sex, and period-accurate outfit.\n"
-        f"  * For recipes/dishes/products: exact regional appearance, interior/exterior color, and texture so it NEVER mutates into another dish in final scenes (e.g. for 'bolo de cenoura': 'traditional Brazilian blender carrot cake with vibrant bright yellow-orange crumb interior, NEVER brown chocolate sponge, topped at the end with glossy dark chocolate brigadeiro glaze').\n"
+        f"  * For recipes/dishes/products: exact regional appearance, interior/exterior color, and texture so it NEVER mutates into another dish in final scenes.\n"
         f"Output ONLY 'NONE' or the single-line English visual lock description."
     )
     out, err = call_llm_text("Output ONLY 'NONE' or a concise single-line English visual consistency lock.", p_cast, clean_key, temperature=0.1)
@@ -709,24 +711,24 @@ def generate_ai_script(title, num_scenes, lang_label, style_choice, audio_mode, 
         elif "Cartoon" in style_choice:
             char_hint = "3D stylized animated characters with IDENTICAL hairstyle/color in every scene and STRICTLY PERIOD-ACCURATE clothing"
         else:
-            char_hint = "pure cinematic B-roll footage faithful to the regional culture/geography (ZERO TV anchors, ZERO people speaking to camera, ZERO snow in Brazil, ZERO ocean in inland Minas Gerais)"
+            char_hint = "pure cinematic B-roll footage faithful to the regional culture/geography (ZERO TV anchors, ZERO people speaking to camera, ZERO welcome signs, ZERO family watching TV, ZERO hand writing in notebook, ZERO snow in Brazil)"
 
         prompt_text = (
             f"You are a master storyteller, culinary/cultural specialist, and fact-checked documentary screenwriter.\n"
             f"Topic / Title: '{title}' | Language/Culture: {lang_en} | Total Scenes: Write EXACTLY {num_scenes} scenes (8s each).\n\n"
             f"CRITICAL CONSISTENCY RULES:\n"
-            f"1. STRICT LINEAR CHRONOLOGY (1 TO {num_scenes}): Setup/ingredients -> preparation/development -> climax/baking -> final result/Call-to-Action.\n"
-            f"2. ISOLATED PROMPT MEMORY RULE: Remember the video generator sees each [CENA: ...] in isolation! In EVERY [CENA: ...], ALWAYS explicitly repeat the exact color/type of the main dish, product, or character from '{title}' (e.g., if '{title}' is Brazilian carrot cake, blend raw carrots in a blender into bright orange batter, and in the final chocolate glaze scene explicitly state 'pouring glossy chocolate glaze from ONE single pitcher over a bright yellow-orange carrot cake slice, NOT brown chocolate cake'!).\n"
-            f"3. PURE B-ROLL & AUTHENTICITY: Visuals feature {char_hint}. NEVER show TV presenters, people doing thumbs-up, maps with text, or snow in Brazil!\n"
+            f"1. STRICT LINEAR CHRONOLOGY (1 TO {num_scenes}): Setup/context -> development -> climax -> final result/Call-to-Action.\n"
+            f"2. ISOLATED PROMPT MEMORY RULE: Remember the video generator sees each [CENA: ...] in isolation! In EVERY [CENA: ...], explicitly describe distinct, concrete real-world actions/scenery faithful to '{title}' without repeating identical shots.\n"
+            f"3. PURE B-ROLL & AUTHENTICITY: Visuals feature {char_hint}. NEVER show TV presenters, people doing thumbs-up, wooden signs with names, banners with text, families watching TV, hands writing in notebooks, or snow in Brazil!\n"
             f"4. NATIVE SPEECH: Write 14 to 18 words per LOCUÇÃO in {lang_en} (never write normal words in ALL CAPS). People on screen keep mouths closed.\n\n"
             f"EXACT OUTPUT FORMAT FOR ALL {num_scenes} SCENES (separated by one blank line):\n"
             f"[00:00 - 00:08]\n"
-            f"[CENA: Single continuous shot in English explicitly naming the exact subject/dish colors and traits from '{title}', mouths closed, zero text on screen]\n"
+            f"[CENA: Single continuous shot in English with concrete varied scenery faithful to '{title}', mouths closed, zero text on screen]\n"
             f"LOCUÇÃO: Engaging narration in {lang_en} (14-18 words)."
         )
 
-    temp_val = 0.35 if "Diálogo" in audio_mode else 0.22
-    sys_msg = "Output ONLY the requested formatted script scenes in strict linear chronological order with explicit visual subject consistency."
+    temp_val = 0.35 if "Diálogo" in audio_mode else 0.24
+    sys_msg = "Output ONLY the requested formatted script scenes in strict linear chronological order with varied concrete visual descriptions."
     out, err = call_llm_text(sys_msg, prompt_text, api_key, temperature=temp_val)
     if err:
         return "", err
@@ -754,7 +756,7 @@ def generate_seo_and_thumbnail_kit(title, script_text, lang_label, aspect_label,
     )
     return call_llm_text("You are a YouTube & TikTok viral growth strategist.", seo_prompt, api_key, temperature=0.5)
 
-# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.5) =======
+# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.6) =======
 def split_spoken_into_8s_chunks(spoken_text, max_words=18):
     words_total = spoken_text.split()
     if len(words_total) <= max_words + 2:
@@ -807,7 +809,7 @@ def clean_visual_for_flow(vis_text):
     if not vis_text:
         return ""
     v = re.sub(
-        r'(?:texto|placar|mapa|tela\s+final)[^,\]]*?(?:na tela|piscando|animado|com\s+2\s+v[íi]deos)?\s*:?\s*["“”]?.*?["“”]?(?:$|\+|/)',
+        r'(?:texto|placar|mapa|placa|letreiro|tela\s+final)[^,\]]*?(?:na tela|piscando|animado|com\s+2\s+v[íi]deos)?\s*:?\s*["“”]?.*?["“”]?(?:$|\+|/)',
         '',
         vis_text,
         flags=re.IGNORECASE
@@ -819,7 +821,7 @@ def looks_non_english_visual(text):
         return True
     if re.search(r'[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]', text):
         return True
-    pt_markers = r'\b(vista|aerea|imagem|imagens|tela|dividida|predios|cidade|ruas|morros|carretas|comercio|feiras|padarias|por do sol|camera|mostrando|pessoas|familias|centro|bairro|menino|gigante|pedra|vale|placar|decisao|bolo|cenoura|calda)\b'
+    pt_markers = r'\b(vista|aerea|imagem|imagens|tela|dividida|predios|cidade|ruas|morros|carretas|comercio|feiras|padarias|por do sol|camera|mostrando|pessoas|familias|centro|bairro|menino|gigante|pedra|vale|placar|decisao|bolo|cenoura|calda|placa|fabrica)\b'
     norm_t = unicodedata.normalize('NFD', text.lower())
     norm_t = ''.join(c for c in norm_t if unicodedata.category(c) != 'Mn')
     return bool(re.search(pt_markers, norm_t, flags=re.IGNORECASE))
@@ -968,9 +970,10 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         subject_rule = "Feature 3D stylized animated characters with IDENTICAL hair/outfit across all scenes and varied camera angles."
     else:
         subject_rule = (
-            "PURE CINEMATIC B-ROLL DOCUMENTARY FOOTAGE: Show real-world Brazilian inland/mountain/urban scenes, streets, parks, architecture, and local daily life matching the exact topic. "
-            "STRICTLY FORBIDDEN: NEVER snow or ice in Brazil, NEVER ocean/beaches in inland cities, NEVER European castles/cobblestone clichés unless explicitly historical, "
-            "NEVER TV presenters talking to camera, NEVER thumbs-up or text/scoreboards. Vary shot type (wide drone, street-level tracking, architectural detail, golden hour) on every scene."
+            "PURE CINEMATIC B-ROLL DOCUMENTARY FOOTAGE: Show real-world Brazilian inland/mountain/urban scenes, bustling commercial streets, bright modern sewing workshops, local boutiques, coffee plantations in green hills, and daily town life matching the exact topic. "
+            "STRICTLY FORBIDDEN CLICHÉS & ERRORS: NEVER show wooden town signs, welcome signs, billboards or store banners with written text, NEVER family watching TV on a sofa, NEVER person signing papers, NEVER hand writing in a notebook, "
+            "NEVER snow/ice/frosted plants in Brazil, NEVER smoky heavy industrial smokestacks, NEVER ocean/beaches in inland cities, NEVER TV presenters talking to camera. "
+            "Vary shot type and subject on EVERY consecutive scene so zero scenes look repeated."
         )
 
     batch_size = 25
@@ -979,7 +982,7 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
     for b_num, start in enumerate(range(0, len(pending_indices), batch_size), 1):
         batch_idxs = pending_indices[start:start + batch_size]
         if progress_placeholder is not None:
-            progress_placeholder.info(f"🎬 Diretor Visual IA criando cenas variadas e fiéis ao contexto (Lote {b_num}/{total_batches})...")
+            progress_placeholder.info(f"🎬 Diretor Visual IA criando cenas inéditas sem clichês/placas (Lote {b_num}/{total_batches})...")
 
         lines_in = []
         for idx in batch_idxs:
@@ -991,11 +994,11 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
             f"Video Overall Topic: '{topic_hint or 'Documentary / Story'}'\n"
             f"STRICT VISUAL RULE: {subject_rule}\n\n"
             f"For each numbered item below, write ONE distinct 8-second continuous camera shot in ENGLISH (18 to 28 words). "
-            f"Make each consecutive shot visually distinct in angle and subject while staying 100% faithful to '{topic_hint}'. "
-            f"ZERO on-screen text, ZERO signs, ZERO maps, ZERO presenters looking at camera.\n\n"
+            f"Make EVERY consecutive shot completely distinct in subject and camera angle while staying 100% faithful to '{topic_hint}'. "
+            f"ZERO on-screen text, ZERO signs, ZERO banners, ZERO notebooks/contracts, ZERO family watching TV, ZERO presenters looking at camera.\n\n"
             f"Format EVERY output line strictly as:\nNUMBER|English visual shot description\n\nITEMS:\n" + "\n".join(lines_in)
         )
-        out_txt, err = call_llm_text("You are an expert AI director for Google Veo. Output ONLY 'NUMBER|English visual description' lines.", user_p, clean_key, temperature=0.25)
+        out_txt, err = call_llm_text("You are an expert AI director for Google Veo. Output ONLY 'NUMBER|English visual description' lines.", user_p, clean_key, temperature=0.28)
 
         parsed_map = {}
         if not err and out_txt:
@@ -1018,10 +1021,10 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         progress_placeholder.empty()
     return scenes
 
-# ================= MOTOR LOCAL FFMPEG.WASM v3.5 (ANTI-DESLIZAMENTO DE AUDIO + ANTI-CLONE) =================
+# ================= MOTOR LOCAL FFMPEG.WASM v3.6 (ANTI-REPETICAO RIGOROSO + SINCRONIA 2A) =================
 FFMPEG_WASM_HTML_LINES = [
 '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8" />',
-'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.5</title>',
+'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.6</title>',
 '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>',
 '<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" onerror="var s=document.createElement(\'script\');s.src=\'https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js\';document.head.appendChild(s);"></script>',
 '<style>',
@@ -1054,11 +1057,11 @@ FFMPEG_WASM_HTML_LINES = [
 '<div class="card">',
 '  <div class="top-row">',
 '    <div>',
-'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.5 (Trava Anti-Deslizamento + Zero Clones)</strong>',
-'      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e mantém sincronia cravada mesmo se faltarem cenas no Flow! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
+'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.6 (Zero Cenas Repetidas + Sincronia Cravada)</strong>',
+'      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e impede repeticao de clipes ao longo do video! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
 '    </div>',
 '    <div style="display:flex;gap:8px;align-items:center;">',
-'      <span class="badge">v3.5 Blindado</span>',
+'      <span class="badge">v3.6 Anti-Repeticao</span>',
 '      <button class="btn-sec" id="open-tab-btn">🖥️ Abrir em Aba Dedicada (+RAM)</button>',
 '    </div>',
 '  </div>',
@@ -1083,12 +1086,12 @@ FFMPEG_WASM_HTML_LINES = [
 '    <div>',
 '      <label class="lbl">🧭 3. Como ordenar e filtrar os clipes?</label>',
 '      <select id="sel-sort">',
-'        <option value="whisper">🗣️ Pareamento IA por Voz v3.5 (Escolhe Melhor Take + Elimina Clones)</option>',
+'        <option value="whisper">🗣️ Pareamento IA por Voz v3.6 (1 Clipe Unico por Cena + Zero Clones)</option>',
 '        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome (Para vídeos mudos)</option>',
 '        <option value="alpha">🔢 Ordem Alfabética Pura dos Nomes</option>',
 '      </select>',
 '      <label class="chk-row" style="margin-top:10px;"><input type="checkbox" id="chk-drop-muted" checked /><span>🧹 Descartar clipes mudos e <b>takes duplicados da mesma fala</b></span></label>',
-'      <label class="chk-row"><input type="checkbox" id="chk-pad-missing" checked /><span>🛡️ <b>Trava Anti-Deslizamento (Áudio 2A):</b> Preencher buracos de cenas que falharam no Flow para nunca adiantar imagens nem cortar o final da sua locução!</span></label>',
+'      <label class="chk-row"><input type="checkbox" id="chk-pad-missing" checked /><span>🛡️ <b>Trava Anti-Deslizamento (Áudio 2A):</b> Usar clipes extras não pareados (ou no máx. 1 reuso) apenas nos buracos que faltaram no Flow!</span></label>',
 '      <label class="chk-row"><input type="checkbox" id="chk-single-file" checked /><span>🎬 Entregar em <b>1 Único Arquivo .MP4 Completo</b></span></label>',
 '    </div>',
 '  </div>',
@@ -1321,24 +1324,36 @@ FFMPEG_WASM_HTML_LINES = [
 '    acceptedClipsList.push({ cIdx: p.cIdx, sIdx: p.sIdx, tNorm: candNorm });',
 '  }',
 '  let discardedCount = 0;',
+'  const unusedUniqueExtras = [];',
 '  clips.forEach((clip, cIdx) => {',
 '    if (assigned.has(cIdx)) {',
 '      const m = assigned.get(cIdx); clip.position = m.sIdx; clip.matchedSceneIdx = m.sIdx; clip.score = Math.round(m.score * 10) / 10;',
-'    } else { discardedCount++; }',
+'    } else {',
+'      discardedCount++;',
+'      if (!clip.isMuted && clip.tNorm && clip.tNorm.length >= 5) {',
+'        const isDupOfAccepted = acceptedClipsList.some(prev => Math.max(levenshteinRatio(clip.tNorm, prev.tNorm), tokenSortRatio(clip.tNorm, prev.tNorm)) >= 70.0);',
+'        if (!isDupOfAccepted) unusedUniqueExtras.push(clip);',
+'      }',
+'    }',
 '  });',
 '  const missingScenes = []; for (let i = 0; i < numScenes; i++) { if (!sceneToClipMap.has(i)) missingScenes.push(i + 1); }',
 '  let kept = [], paddedCount = 0;',
 '  if (padMissingSlots && sceneToClipMap.size > 0) {',
-'    const validPool = [];',
-'    for (let i = 0; i < numScenes; i++) { if (sceneToClipMap.has(i)) validPool.push(sceneToClipMap.get(i)); }',
-'    let poolPtr = 0;',
+'    // Prioriza clipes unicos do pacote que sobraram antes de reusar qualquer cena, e limita no maximo 1 reuso por clipe!',
+'    const singleReusePool = [];',
+'    for (let i = 0; i < numScenes; i++) { if (sceneToClipMap.has(i)) singleReusePool.push(sceneToClipMap.get(i)); }',
+'    let extraPtr = 0, reusePtr = 0;',
 '    for (let i = 0; i < numScenes; i++) {',
 '      if (sceneToClipMap.has(i)) {',
 '        kept.push(sceneToClipMap.get(i));',
-'      } else if (validPool.length > 0) {',
-'        const fallbackClip = validPool[poolPtr % validPool.length]; poolPtr++;',
+'      } else if (extraPtr < unusedUniqueExtras.length) {',
+'        const exClip = unusedUniqueExtras[extraPtr++];',
 '        paddedCount++;',
-'        kept.push({ name: "Preenchimento_Sincronia_Cena_" + (i + 1) + ".mp4", duration: 8.0, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento automatico de sincronia)", getUint8: fallbackClip.getUint8 });',
+'        kept.push({ name: "Extra_Unico_Cena_" + (i + 1) + "_" + exClip.name, duration: 8.0, byteLength: exClip.byteLength || 0, sizeHint: exClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Clipe inedito do pacote usado na lacuna)", getUint8: exClip.getUint8 });',
+'      } else if (reusePtr < singleReusePool.length) {',
+'        const fallbackClip = singleReusePool[reusePtr++];',
+'        paddedCount++;',
+'        kept.push({ name: "Preenchimento_Unico_Cena_" + (i + 1) + ".mp4", duration: 8.0, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento de sincronia - max 1 reuso)", getUint8: fallbackClip.getUint8 });',
 '      }',
 '    }',
 '  } else {',
@@ -1520,7 +1535,7 @@ FFMPEG_WASM_HTML_LINES = [
 '      orderedClips.forEach((c, idx) => { c.matchedSceneIdx = idx < activeScenes.length ? idx : null; c.transcript = "(Ordem alfabetica)"; c.score = 100; });',
 '    }',
 '    const totalSelectedMB = orderedClips.reduce((acc, c) => acc + (c.byteLength || c.sizeHint || 0), 0) / 1048576;',
-'    if (paddedCount > 0) logMsg("🛡️ Anti-Deslizamento: " + paddedCount + " cena(s) faltante(s) preenchida(s) intercalando cenas validas para manter a sincronia com sua locucao 2A!");',
+'    if (paddedCount > 0) logMsg("🛡️ Anti-Deslizamento: " + paddedCount + " cena(s) faltante(s) preenchida(s) sem multiplas repeticoes!");',
 '    const partBlobs = []; let mustSplit = (!preferSingleFile && totalSelectedMB > 650) || (totalSelectedMB > 1250);',
 '    if (!mustSplit) {',
 '      try {',
@@ -1540,7 +1555,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    setProgress(100, "🎉 Vídeo pronto e sincronizado!");',
 '    document.getElementById("dl-box").style.display = "block";',
 '    const sumMB = partBlobs.reduce((acc, b) => acc + b.blob.size, 0) / 1048576;',
-'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.5 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
+'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.6 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
 '    document.getElementById("dl-missing").innerText = missingScenes.length ? ("⚠️ Cenas não geradas no Flow: Cena(s) " + missingScenes.join(", ") + ".") : "";',
 '    const btnContainer = document.getElementById("dl-buttons-container"); btnContainer.innerHTML = "";',
 '    partBlobs.forEach(pb => {',
@@ -1577,7 +1592,7 @@ def render_ffmpeg_wasm_assembler(raw_script, lang_label, groq_api_key, is_vertic
 is_admin = (st.session_state.get("user_role") == "admin")
 col_hdr1, col_hdr2 = st.columns([5, 1])
 with col_hdr1:
-    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.5 & SEO")
+    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.6 & SEO")
 with col_hdr2:
     st.caption(f"👤 `{st.session_state.get('user_email', '')}`")
     if st.button("🔒 Sair", use_container_width=True):
@@ -1587,9 +1602,9 @@ with col_hdr2:
 
 with st.expander("▶️ PASSO A PASSO RÁPIDO: Qual Modo escolher (Narrador, Diálogo ou Seu Próprio Áudio)"):
     st.markdown(
-        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias, receitas, produtos, documentários de cidades e curiosidades (Trava Universal de cor/formato + B-Roll puro com variedade de planos!).\n"
+        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias, receitas, produtos, documentários de cidades e curiosidades (Zero clichês repetitivos e zero placas distorcidas!).\n"
         "* **🗣️ Modo 2 (Diálogo Entre Personagens):** Para 2 personagens conversando frente a frente com Lip-Sync.\n"
-        "* **🎧 Modo 3 (Seu Próprio Áudio):** Suba seu `.MP3/.WAV` gravado — fatia de 8 em 8s com trava 1-para-1 e protege a sincronia mesmo se faltar cena no Flow!\n"
+        "* **🎧 Modo 3 (Seu Próprio Áudio):** Suba seu `.MP3/.WAV` gravado — fatia de 8 em 8s com trava 1-para-1 e impede repetições múltiplas na montagem!\n"
         "* **💡 No Google Flow:** Envie pela **Extensão VIP v2.0** (ou de 5 em 5 cenas no chat lateral) para evitar pausas por alta demanda."
     )
 
@@ -1628,7 +1643,7 @@ with col_top3:
 
 tab1, tab2, tab3 = st.tabs([
     "📝 1. Personagens, Roteiro & Prompts",
-    "⚡ 2. Montagem Local FFmpeg.wasm v3.5 (Sincronia Cravada)",
+    "⚡ 2. Montagem Local FFmpeg.wasm v3.6 (Zero Repetições)",
     "🚀 3. Kit Publicação Viral (Títulos, SEO & Capa)"
 ])
 
@@ -1656,7 +1671,7 @@ with tab1:
         [
             "🎙️ Modo 1: Narrador Fixo (Ideal p/ Histórias, Receitas, Produtos e Documentários — B-Roll Puro)",
             "🗣️ Modo 2: Diálogo Entre Personagens (2 Personagens Conversando com Lip-Sync)",
-            "🎧 Modo 3: Usar Meu Próprio Áudio Gravado (.MP3 / .WAV — Sincronia 1:1 de 8 em 8s + Anti-Deslizamento)"
+            "🎧 Modo 3: Usar Meu Próprio Áudio Gravado (.MP3 / .WAV — Sincronia 1:1 de 8 em 8s + Anti-Repetição)"
         ]
     )
 
@@ -1706,7 +1721,7 @@ with tab1:
                             st.session_state["_pending_cast_sync"] = {"dna_single_char": dna_res}
                             st.rerun()
             st.text_area(
-                "🧬 Trava Visual Fixa de Personagem / Receita / Produto (Se deixar vazio, a IA detecta e cria sozinha!):",
+                "🧬 Trava Visual Fixa de Personagem / Receita / Produto (Deixe vazio para Documentários de Cidades!):",
                 key="dna_single_char",
                 height=90
             )
@@ -1759,7 +1774,7 @@ with tab1:
     st.markdown("### 🤖 Passo 2: Gerar Roteiro pela IA ou Colar Qualquer Roteiro / Texto Puro")
     col_t1, col_t2, col_t3 = st.columns([3, 1, 1])
     with col_t1:
-        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: Receita de Bolo de Cenoura / Davi e Golias / Juiz de Fora vs Uberlândia")
+        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: Juruaia MG Capital da Lingerie / Receita de Bolo de Cenoura / Davi e Golias")
     with col_t2:
         duration_min = st.number_input("Duração (Minutos):", min_value=1, max_value=15, value=st.session_state["auto_duration_min"], step=1)
     with col_t3:
@@ -1799,7 +1814,7 @@ with tab1:
                         st.session_state["saved_script"] = script_out
                         st.rerun()
 
-        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Trava Universal (Personagens/Receitas/Produtos)", value=True)
+        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.6)", value=True)
         lock_1to1_mode = st.checkbox(
             "🔒 Trava 1-para-1 de Blocos (Mantém 1 cena de 8s por bloco — Ideal p/ Áudio Próprio)",
             value=("Modo 3" in audio_mode or st.session_state.get("custom_audio_1to1_lock", False))
@@ -1842,7 +1857,7 @@ with tab1:
 
             effective_char_lock = st.session_state.get("dna_single_char", "").strip()
             if not effective_char_lock and "Modo 2" not in audio_mode and auto_director_enabled and active_api_key:
-                with st.spinner("🧬 Travando consistência visual de personagem / prato / produto..."):
+                with st.spinner("🧬 Verificando trava visual de personagem / prato / produto..."):
                     auto_cast = generate_auto_cast_dna(video_title.strip(), script_for_prompts, style_choice, active_api_key)
                     st.session_state["auto_cast_dna"] = auto_cast
                     effective_char_lock = auto_cast
@@ -1858,7 +1873,7 @@ with tab1:
             else:
                 for sc in scenes:
                     if not sc.get("visual"):
-                        sc["visual"] = "Cinematic 4K B-roll footage matching the narrated topic, zero text, zero presenters on screen"
+                        sc["visual"] = "Cinematic 4K B-roll footage matching the narrated topic, zero text, zero signs, zero presenters on screen"
 
             visual_anchor = custom_style if style_choice == "Personalizado (Definir abaixo)" else STYLE_PRESETS[style_choice]
             lang_en_name = LANGUAGES[selected_lang]["name_en"]
@@ -1866,7 +1881,7 @@ with tab1:
             is_broll_doc = ("Modo 2" not in audio_mode and "Realista" in style_choice)
 
             est_mins = round((len(scenes) * 8) / 60.0, 1)
-            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Consistência Visual v3.5 Ativa!")
+            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Anti-Clichês v3.6 Ativo!")
             all_prompts_text = []
 
             for idx, sc in enumerate(scenes, 1):
@@ -1904,7 +1919,7 @@ with tab1:
                         f"Visual Consistency Lock (NEVER alter core colors, recipe/dish type, hair, or outfit): {effective_char_lock}. "
                         if effective_char_lock else ""
                     )
-                    broll_guard = "Pure cinema B-roll (NO TV presenter, NO person talking to camera). "
+                    broll_guard = "Pure cinema B-roll (NO TV presenter, NO wooden signs, NO written banners, NO person talking to camera). "
                     voice_short = get_compact_voice_profile(voice_choice, custom_voice_timbre)
                     raw_p = (
                         f"{aspect_short}. {visual_anchor} {ref_tag}{char_clause}{broll_guard}"
@@ -1925,7 +1940,7 @@ with tab1:
                 st.code(full_txt_joined, language="text")
 
 with tab2:
-    st.subheader(f"Montagem Local FFmpeg.wasm v3.5 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
+    st.subheader(f"Montagem Local FFmpeg.wasm v3.6 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
     is_1to1_active = bool(st.session_state.get("custom_audio_1to1_lock", False))
     render_ffmpeg_wasm_assembler(st.session_state.get("saved_script", ""), selected_lang, active_api_key, is_vertical, preserve_1to1=is_1to1_active)
 
@@ -1961,4 +1976,4 @@ with tab3:
             file_name="Kit_Publicacao_SEO_Thumbnail.txt",
             use_container_width=True
         )
-# FIM DO ARQUIVO SAAS ULTIMATE v3.5 COMPLETO
+# FIM DO ARQUIVO SAAS ULTIMATE v3.6 COMPLETO
