@@ -158,19 +158,19 @@ LANGUAGES = {
         "sr_code": "fr-FR",
         "whisper_code": "fr",
         "name_en": "French (fr-FR)",
-        "end_keywords": ["prochaine video", "laissez un commentaire", "a bientot", "merci d avoir regarde", "abonnez vous"]
+        "end_keywords": ["prochaine video", "laissez un comentario", "a bientot", "merci d avoir regarde", "abonnez vous"]
     },
     "🇮🇹 Italiano (Itália)": {
         "sr_code": "it-IT",
         "whisper_code": "it",
         "name_en": "Italian (it-IT)",
-        "end_keywords": ["prossimo video", "lascia un commento", "a presto", "grazie per aver guardato", "iscriviti"]
+        "end_keywords": ["prossimo video", "lascia un comentario", "a presto", "grazie per aver guardato", "iscriviti"]
     }
 }
 
 STYLE_PRESETS = {
     "Cinematográfico Realista 4K": (
-        "Photorealistic 4K cinema B-roll footage, natural cinematic lighting, strictly authentic geography and period-accurate wardrobe, single continuous camera shot, zero text, zero signs, zero TV presenters on screen."
+        "Photorealistic 4K cinema B-roll footage, natural cinematic lighting, strictly authentic geography and period-accurate details, single continuous camera shot, zero text, zero signs, zero TV presenters on screen."
     ),
     "Cartoon 3D Pixar": (
         "High-end 3D stylized animated feature film look, vibrant colors, soft global illumination, fictional animated characters wearing strictly period-accurate clothing faithful to the story era (zero modern caps or anachronistic clothes), single continuous shot, zero text on screen."
@@ -301,9 +301,8 @@ def sanitize_visual_for_veo_safety(vis_en, is_narration_broll=False):
     s = re.sub(r'\b(?:dead|corpse|bloody|bleeding|kills|killing)\b', 'defeated', s, flags=re.IGNORECASE)
     s = re.sub(r'\blies motionless\b', 'kneels defeated on the ground', s, flags=re.IGNORECASE)
     if is_narration_broll:
-        # Remove neve europeia, apresentadores de TV e placas de texto em documentarios brasileiros
         s = re.sub(r'\b(?:snow|snowy|snowfall|blizzard|icy|freezing winter)\b', 'misty highland morning', s, flags=re.IGNORECASE)
-        s = re.sub(r'\b(?:TV presenter|news anchor|host speaking|youtuber|pointing at map|thumbs up|subscribe button)\b', 'cinematic aerial cityscape', s, flags=re.IGNORECASE)
+        s = re.sub(r'\b(?:TV presenter|news anchor|host speaking|youtuber|pointing at map|thumbs up|subscribe button)\b', 'cinematic B-roll view', s, flags=re.IGNORECASE)
     return re.sub(r'\s+', ' ', s).strip()
 
 def fix_pronunciation(text, lang_label):
@@ -486,9 +485,9 @@ def analyze_character_photo(uploaded_img, api_key):
 
     b64_data = base64.b64encode(img_bytes).decode("utf-8")
     vision_prompt = (
-        "Analyze this character image and write a concise physical and clothing description in ONE English sentence "
-        "(30 to 45 words) to lock visual identity across AI video scenes: biological sex/gender, apparent age, skin tone, exact hairstyle/color, facial hair, "
-        "headwear, and exact outfit colors. Output ONLY the single English sentence."
+        "Analyze this image (character, dish, or product) and write a concise visual description in ONE English sentence "
+        "(30 to 45 words) to lock visual identity across AI video scenes: exact colors, shape/texture, or age/skin/hair/outfit if human. "
+        "Output ONLY the single English sentence."
     )
 
     last_err = ""
@@ -612,10 +611,11 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
                     if any(buckets):
                         for i in range(num_chunks):
                             start_s = i * 8
-                            spoken_piece = " ".join(buckets[i]).strip() or f"Continuação visual da cena {i + 1}"
+                            raw_piece = " ".join(buckets[i]).strip() or f"Continuação visual da cena {i + 1}"
+                            clean_piece = re.sub(r'\s+', ' ', raw_piece)
                             t1 = f"{start_s // 60:02d}:{start_s % 60:02d}"
                             t2 = f"{(start_s + 8) // 60:02d}:{(start_s + 8) % 60:02d}"
-                            blocks.append(f"[{t1} - {t2}]\nLOCUÇÃO: {re.sub(r'\\s+', ' ', spoken_piece)}")
+                            blocks.append(f"[{t1} - {t2}]\nLOCUÇÃO: {clean_piece}")
                         return "\n\n".join(blocks), dur, num_chunks
 
         import speech_recognition as sr
@@ -639,18 +639,23 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
         shutil.rmtree(work_dir, ignore_errors=True)
     return "\n\n".join(blocks), dur, num_chunks
 
+# ======= TRAVA UNIVERSAL v3.5: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
 def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
     clean_key = api_key.strip() if api_key else ""
     if not clean_key:
         return ""
     p_cast = (
         f"Analyze the topic '{topic}' and script excerpt below:\n{raw_script_sample[:1800]}\n\n"
-        f"Does this video tell a story about specific recurring characters (e.g., biblical figures, historical characters, or a named protagonist)?\n"
-        f"- If NO (city comparison, geography, curiosity documentary without recurring characters): output ONLY the word NONE.\n"
-        f"- If YES: write ONE concise English Lock Sheet (max 45 words total) defining the fictionalized appearance: EXACT unchanging hairstyle, hair color, skin tone, age, biological sex, and period-accurate outfit color for the 1 or 2 main recurring characters (NEVER use modern clothes in ancient stories, NEVER mention celebrity names).\n"
-        f"Output ONLY 'NONE' or the single-line English character lock description."
+        f"Determine if this video features:\n"
+        f"(A) Specific recurring characters (biblical/historical figures, protagonists), OR\n"
+        f"(B) A specific dish, recipe, food item, product, vehicle, or central object (e.g., Brazilian bright-orange blender carrot cake with chocolate topping, a specific gadget, car, or craft).\n"
+        f"- If NEITHER (e.g., general city comparison, geography, nature documentary with multiple places): output ONLY the word NONE.\n"
+        f"- If YES (A or B): write ONE concise English Visual Lock Sheet (max 42 words) defining the EXACT unchanging visual identity:\n"
+        f"  * For characters: exact hairstyle, hair color, skin tone, age, biological sex, and period-accurate outfit.\n"
+        f"  * For recipes/dishes/products: exact regional appearance, interior/exterior color, and texture so it NEVER mutates into another dish in final scenes (e.g. for 'bolo de cenoura': 'traditional Brazilian blender carrot cake with vibrant bright yellow-orange crumb interior, NEVER brown chocolate sponge, topped at the end with glossy dark chocolate brigadeiro glaze').\n"
+        f"Output ONLY 'NONE' or the single-line English visual lock description."
     )
-    out, err = call_llm_text("Output ONLY 'NONE' or a concise single-line English character visual lock.", p_cast, clean_key, temperature=0.1)
+    out, err = call_llm_text("Output ONLY 'NONE' or a concise single-line English visual consistency lock.", p_cast, clean_key, temperature=0.1)
     if err or not out or out.strip().upper().startswith("NONE"):
         return ""
     return sanitize_visual_for_veo_safety(re.sub(r'[\r\n"]+', ' ', out).strip())
@@ -698,30 +703,30 @@ def generate_ai_script(title, num_scenes, lang_label, style_choice, audio_mode, 
         )
     else:
         if single_char_desc.strip():
-            char_hint = f"the exact protagonist ({single_char_desc.strip()}) with identical hair and outfit in every scene, mouth closed"
+            char_hint = f"the exact subject/protagonist ({single_char_desc.strip()}) maintaining 100% identical colors and traits in every scene"
         elif "Palito" in style_choice:
             char_hint = "white stick figure characters dressed appropriately for the story's era"
         elif "Cartoon" in style_choice:
             char_hint = "3D stylized animated characters with IDENTICAL hairstyle/color in every scene and STRICTLY PERIOD-ACCURATE clothing"
         else:
-            char_hint = "pure cinematic B-roll documentary footage of the real location/era (ZERO TV anchors, ZERO people speaking to camera, ZERO snow in Brazil, ZERO ocean in inland Minas Gerais)"
+            char_hint = "pure cinematic B-roll footage faithful to the regional culture/geography (ZERO TV anchors, ZERO people speaking to camera, ZERO snow in Brazil, ZERO ocean in inland Minas Gerais)"
 
         prompt_text = (
-            f"You are a master storyteller and fact-checked documentary screenwriter.\n"
-            f"Topic / Story Title: '{title}' | Total Scenes: Write EXACTLY {num_scenes} scenes (8s each).\n\n"
-            f"RULES:\n"
-            f"1. STRICT LINEAR CHRONOLOGY (1 TO {num_scenes}): Setup -> development -> climax -> resolution -> Call-to-Action.\n"
-            f"2. VISUAL CONSISTENCY & PURE B-ROLL: Visuals feature {char_hint}. NEVER show TV presenters, people doing thumbs-up, maps with text, or snow in tropical/Brazilian cities!\n"
-            f"3. 100% NATIVE NAMES IN {lang_en}: Use translated names (e.g. 'Davi' and 'Golias' in Portuguese) and NEVER write normal words in ALL CAPS.\n"
-            f"4. DISTINCT VOCABULARY PER SCENE: 14 to 18 words per LOCUÇÃO. All people on screen keep mouths closed.\n\n"
+            f"You are a master storyteller, culinary/cultural specialist, and fact-checked documentary screenwriter.\n"
+            f"Topic / Title: '{title}' | Language/Culture: {lang_en} | Total Scenes: Write EXACTLY {num_scenes} scenes (8s each).\n\n"
+            f"CRITICAL CONSISTENCY RULES:\n"
+            f"1. STRICT LINEAR CHRONOLOGY (1 TO {num_scenes}): Setup/ingredients -> preparation/development -> climax/baking -> final result/Call-to-Action.\n"
+            f"2. ISOLATED PROMPT MEMORY RULE: Remember the video generator sees each [CENA: ...] in isolation! In EVERY [CENA: ...], ALWAYS explicitly repeat the exact color/type of the main dish, product, or character from '{title}' (e.g., if '{title}' is Brazilian carrot cake, blend raw carrots in a blender into bright orange batter, and in the final chocolate glaze scene explicitly state 'pouring glossy chocolate glaze from ONE single pitcher over a bright yellow-orange carrot cake slice, NOT brown chocolate cake'!).\n"
+            f"3. PURE B-ROLL & AUTHENTICITY: Visuals feature {char_hint}. NEVER show TV presenters, people doing thumbs-up, maps with text, or snow in Brazil!\n"
+            f"4. NATIVE SPEECH: Write 14 to 18 words per LOCUÇÃO in {lang_en} (never write normal words in ALL CAPS). People on screen keep mouths closed.\n\n"
             f"EXACT OUTPUT FORMAT FOR ALL {num_scenes} SCENES (separated by one blank line):\n"
             f"[00:00 - 00:08]\n"
-            f"[CENA: Single continuous shot in English, mouths closed, zero text on screen]\n"
+            f"[CENA: Single continuous shot in English explicitly naming the exact subject/dish colors and traits from '{title}', mouths closed, zero text on screen]\n"
             f"LOCUÇÃO: Engaging narration in {lang_en} (14-18 words)."
         )
 
     temp_val = 0.35 if "Diálogo" in audio_mode else 0.22
-    sys_msg = "Output ONLY the requested formatted script scenes in strict linear chronological order."
+    sys_msg = "Output ONLY the requested formatted script scenes in strict linear chronological order with explicit visual subject consistency."
     out, err = call_llm_text(sys_msg, prompt_text, api_key, temperature=temp_val)
     if err:
         return "", err
@@ -740,16 +745,16 @@ def generate_seo_and_thumbnail_kit(title, script_text, lang_label, aspect_label,
     orient = "9:16 vertical cover (TikTok/Shorts/Reels)" if "9:16" in aspect_label else "16:9 horizontal YouTube Thumbnail"
     seo_prompt = (
         f"Based on the video topic '{title}' and the script below, generate a complete high-CTR publishing kit in {lang_en} "
-        f"(except the Image Prompt which MUST be in English).\n\nScript:\n{script_text[:3500]}\n\nStyle: {style_choice}\nCharacter DNA: {char_dna}\n\n"
+        f"(except the Image Prompt which MUST be in English).\n\nScript:\n{script_text[:3500]}\n\nStyle: {style_choice}\nVisual DNA: {char_dna}\n\n"
         f"Deliver cleanly organized with these exact headings:\n"
         f"1. 🔥 5 TÍTULOS MAGNÉTICOS DE ALTO CTR\n"
         f"2. 📝 DESCRIÇÃO OTIMIZADA COM SEO + CAPÍTULOS (00:00)\n"
         f"3. 🏷️ 20 TAGS DE ALTO VOLUME (comma-separated)\n"
-        f"4. 🖼️ PROMPT PRONTO PARA CAPA / THUMBNAIL ({orient}, in English, vivid visual hook, period-accurate wardrobe, zero gibberish text)"
+        f"4. 🖼️ PROMPT PRONTO PARA CAPA / THUMBNAIL ({orient}, in English, vivid visual hook, zero gibberish text)"
     )
     return call_llm_text("You are a YouTube & TikTok viral growth strategist.", seo_prompt, api_key, temperature=0.5)
 
-# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO =======
+# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.5) =======
 def split_spoken_into_8s_chunks(spoken_text, max_words=18):
     words_total = spoken_text.split()
     if len(words_total) <= max_words + 2:
@@ -814,7 +819,7 @@ def looks_non_english_visual(text):
         return True
     if re.search(r'[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]', text):
         return True
-    pt_markers = r'\b(vista|aerea|imagem|imagens|tela|dividida|predios|cidade|ruas|morros|carretas|comercio|feiras|padarias|por do sol|camera|mostrando|pessoas|familias|centro|bairro|menino|gigante|pedra|vale|placar|decisao)\b'
+    pt_markers = r'\b(vista|aerea|imagem|imagens|tela|dividida|predios|cidade|ruas|morros|carretas|comercio|feiras|padarias|por do sol|camera|mostrando|pessoas|familias|centro|bairro|menino|gigante|pedra|vale|placar|decisao|bolo|cenoura|calda)\b'
     norm_t = unicodedata.normalize('NFD', text.lower())
     norm_t = ''.join(c for c in norm_t if unicodedata.category(c) != 'Mn')
     return bool(re.search(pt_markers, norm_t, flags=re.IGNORECASE))
@@ -857,10 +862,10 @@ def extract_scenes_for_prompts(raw_script, lang_label, preserve_1to1_blocks=Fals
 
     blocks = re.split(r'\n\s*\n', pre.strip())
     camera_angles = [
-        "Wide cinematic aerial establishing shot",
-        "Smooth gliding drone tracking shot",
-        "Medium cinematic architectural street-level shot",
-        "Sweeping golden-hour panoramic camera movement",
+        "Wide cinematic establishing shot",
+        "Smooth gliding tracking shot",
+        "Medium cinematic close-up shot",
+        "Sweeping warm-lit panoramic camera movement",
         "Dynamic push-in shot with natural lighting"
     ]
 
@@ -942,27 +947,30 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         return scenes
 
     clean_key = api_key.strip() if api_key else ""
-    is_broll_doc = ("Diálogo" not in audio_mode and not char_lock_desc.strip() and "Realista" in style_choice)
+    is_broll_doc = ("Diálogo" not in audio_mode and "Realista" in style_choice)
 
     if not clean_key:
         for i in pending_indices:
             hint = scenes[i].get("raw_visual_hint", "").strip()
-            scenes[i]["visual"] = hint if hint else "Cinematic 4K aerial and street B-roll footage matching the topic, zero text, zero presenters"
+            scenes[i]["visual"] = hint if hint else "Cinematic 4K B-roll footage matching the local setting, zero text, zero presenters"
         return scenes
 
     if "Diálogo" in audio_mode:
         subject_rule = f"Shot in the authentic setting and era of '{topic_hint or 'the story'}', active speaker talking while listener is silent, period-accurate attire."
     elif char_lock_desc.strip():
-        subject_rule = f"Keep character appearance 100% identical across scenes ({char_lock_desc.strip()}), mouths closed, period-accurate setting."
+        subject_rule = (
+            f"Keep the recurring character, dish, or central subject 100% visually identical across EVERY scene ({char_lock_desc.strip()}). "
+            f"Vary camera angle and framing from the previous scene, zero snow in tropical/Brazilian cities, zero text."
+        )
     elif "Palito" in style_choice:
-        subject_rule = "Feature simple white stick figure characters dressed appropriately for the story era."
+        subject_rule = "Feature simple white stick figure characters dressed appropriately for the story era with varied framing."
     elif "Cartoon" in style_choice:
-        subject_rule = "Feature 3D stylized animated characters with IDENTICAL hair color/style across all scenes and STRICTLY PERIOD-ACCURATE wardrobe."
+        subject_rule = "Feature 3D stylized animated characters with IDENTICAL hair/outfit across all scenes and varied camera angles."
     else:
         subject_rule = (
-            "PURE CINEMATIC B-ROLL DOCUMENTARY FOOTAGE ONLY: Show real-world aerial drone views, avenues, parks, universities, highways, or architecture matching the exact geography/climate. "
-            "STRICTLY FORBIDDEN: NEVER show TV presenters, news anchors, men in polo shirts talking to camera, thumbs-up gestures, scoreboards, maps with text, subscribe buttons, snow in Brazil, or ocean beaches in inland Minas Gerais! "
-            "Even if the narration mentions 'score 1 to 0', 'leave a like', 'comment below', or 'subscribe', illustrate ONLY breathtaking scenic B-roll of the cities/landscapes!"
+            "PURE CINEMATIC B-ROLL DOCUMENTARY FOOTAGE: Show real-world Brazilian inland/mountain/urban scenes, streets, parks, architecture, and local daily life matching the exact topic. "
+            "STRICTLY FORBIDDEN: NEVER snow or ice in Brazil, NEVER ocean/beaches in inland cities, NEVER European castles/cobblestone clichés unless explicitly historical, "
+            "NEVER TV presenters talking to camera, NEVER thumbs-up or text/scoreboards. Vary shot type (wide drone, street-level tracking, architectural detail, golden hour) on every scene."
         )
 
     batch_size = 25
@@ -971,7 +979,7 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
     for b_num, start in enumerate(range(0, len(pending_indices), batch_size), 1):
         batch_idxs = pending_indices[start:start + batch_size]
         if progress_placeholder is not None:
-            progress_placeholder.info(f"🎬 Diretor Visual IA criando B-Roll puro sem apresentadores/erros (Lote {b_num}/{total_batches})...")
+            progress_placeholder.info(f"🎬 Diretor Visual IA criando cenas variadas e fiéis ao contexto (Lote {b_num}/{total_batches})...")
 
         lines_in = []
         for idx in batch_idxs:
@@ -982,11 +990,12 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         user_p = (
             f"Video Overall Topic: '{topic_hint or 'Documentary / Story'}'\n"
             f"STRICT VISUAL RULE: {subject_rule}\n\n"
-            f"For each numbered item below, write ONE specific 8-second continuous camera shot in ENGLISH (16 to 26 words). "
-            f"ZERO on-screen text, ZERO signs, ZERO maps, ZERO presenters looking at camera, ZERO snow in tropical/Brazilian cities.\n\n"
+            f"For each numbered item below, write ONE distinct 8-second continuous camera shot in ENGLISH (18 to 28 words). "
+            f"Make each consecutive shot visually distinct in angle and subject while staying 100% faithful to '{topic_hint}'. "
+            f"ZERO on-screen text, ZERO signs, ZERO maps, ZERO presenters looking at camera.\n\n"
             f"Format EVERY output line strictly as:\nNUMBER|English visual shot description\n\nITEMS:\n" + "\n".join(lines_in)
         )
-        out_txt, err = call_llm_text("You are an expert AI director for Google Veo. Output ONLY 'NUMBER|English visual description' lines.", user_p, clean_key, temperature=0.2)
+        out_txt, err = call_llm_text("You are an expert AI director for Google Veo. Output ONLY 'NUMBER|English visual description' lines.", user_p, clean_key, temperature=0.25)
 
         parsed_map = {}
         if not err and out_txt:
@@ -1003,16 +1012,16 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
                 scenes[idx]["visual"] = parsed_map[idx + 1]
                 scenes[idx]["needs_ai_visual"] = False
             elif not scenes[idx].get("visual"):
-                scenes[idx]["visual"] = f"Sweeping golden-hour aerial drone shot of {topic_hint or 'the city avenues and green hills'}, photorealistic 4K, zero text"
+                scenes[idx]["visual"] = f"Cinematic 4K B-roll shot of {topic_hint or 'the local setting'}, natural daylight, varied camera angle, zero text"
 
     if progress_placeholder is not None:
         progress_placeholder.empty()
     return scenes
 
-# ================= MOTOR LOCAL FFMPEG.WASM v3.3 (ANTI-DESLIZAMENTO DE AUDIO + ANTI-CLONE) =================
+# ================= MOTOR LOCAL FFMPEG.WASM v3.5 (ANTI-DESLIZAMENTO DE AUDIO + ANTI-CLONE) =================
 FFMPEG_WASM_HTML_LINES = [
 '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8" />',
-'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.3</title>',
+'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.5</title>',
 '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>',
 '<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" onerror="var s=document.createElement(\'script\');s.src=\'https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js\';document.head.appendChild(s);"></script>',
 '<style>',
@@ -1045,11 +1054,11 @@ FFMPEG_WASM_HTML_LINES = [
 '<div class="card">',
 '  <div class="top-row">',
 '    <div>',
-'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.3 (Trava Anti-Deslizamento + Zero Clones)</strong>',
+'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.5 (Trava Anti-Deslizamento + Zero Clones)</strong>',
 '      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e mantém sincronia cravada mesmo se faltarem cenas no Flow! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
 '    </div>',
 '    <div style="display:flex;gap:8px;align-items:center;">',
-'      <span class="badge">v3.3 Sincronia Cravada</span>',
+'      <span class="badge">v3.5 Blindado</span>',
 '      <button class="btn-sec" id="open-tab-btn">🖥️ Abrir em Aba Dedicada (+RAM)</button>',
 '    </div>',
 '  </div>',
@@ -1074,7 +1083,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    <div>',
 '      <label class="lbl">🧭 3. Como ordenar e filtrar os clipes?</label>',
 '      <select id="sel-sort">',
-'        <option value="whisper">🗣️ Pareamento IA por Voz v3.3 (Escolhe Melhor Take + Elimina Clones)</option>',
+'        <option value="whisper">🗣️ Pareamento IA por Voz v3.5 (Escolhe Melhor Take + Elimina Clones)</option>',
 '        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome (Para vídeos mudos)</option>',
 '        <option value="alpha">🔢 Ordem Alfabética Pura dos Nomes</option>',
 '      </select>',
@@ -1320,15 +1329,16 @@ FFMPEG_WASM_HTML_LINES = [
 '  const missingScenes = []; for (let i = 0; i < numScenes; i++) { if (!sceneToClipMap.has(i)) missingScenes.push(i + 1); }',
 '  let kept = [], paddedCount = 0;',
 '  if (padMissingSlots && sceneToClipMap.size > 0) {',
-'    // TRAVA ANTI-DESLIZAMENTO DE AUDIO 2A: Mantem os 8s exatos de cada cena que faltou repetindo visual vizinho B-Roll!',
-'    let lastValid = null;',
-'    for (let i = 0; i < numScenes; i++) { if (sceneToClipMap.has(i)) { lastValid = sceneToClipMap.get(i); break; } }',
+'    const validPool = [];',
+'    for (let i = 0; i < numScenes; i++) { if (sceneToClipMap.has(i)) validPool.push(sceneToClipMap.get(i)); }',
+'    let poolPtr = 0;',
 '    for (let i = 0; i < numScenes; i++) {',
 '      if (sceneToClipMap.has(i)) {',
-'        lastValid = sceneToClipMap.get(i); kept.push(lastValid);',
-'      } else if (lastValid) {',
+'        kept.push(sceneToClipMap.get(i));',
+'      } else if (validPool.length > 0) {',
+'        const fallbackClip = validPool[poolPtr % validPool.length]; poolPtr++;',
 '        paddedCount++;',
-'        kept.push({ name: "Preenchimento_Sincronia_Cena_" + (i + 1) + ".mp4", duration: 8.0, byteLength: lastValid.byteLength || 0, sizeHint: lastValid.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento automatico de sincronia)", getUint8: lastValid.getUint8 });',
+'        kept.push({ name: "Preenchimento_Sincronia_Cena_" + (i + 1) + ".mp4", duration: 8.0, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento automatico de sincronia)", getUint8: fallbackClip.getUint8 });',
 '      }',
 '    }',
 '  } else {',
@@ -1510,7 +1520,7 @@ FFMPEG_WASM_HTML_LINES = [
 '      orderedClips.forEach((c, idx) => { c.matchedSceneIdx = idx < activeScenes.length ? idx : null; c.transcript = "(Ordem alfabetica)"; c.score = 100; });',
 '    }',
 '    const totalSelectedMB = orderedClips.reduce((acc, c) => acc + (c.byteLength || c.sizeHint || 0), 0) / 1048576;',
-'    if (paddedCount > 0) logMsg("🛡️ Anti-Deslizamento: " + paddedCount + " cena(s) faltante(s) preenchida(s) para manter 100% da sincronia com sua locucao 2A!");',
+'    if (paddedCount > 0) logMsg("🛡️ Anti-Deslizamento: " + paddedCount + " cena(s) faltante(s) preenchida(s) intercalando cenas validas para manter a sincronia com sua locucao 2A!");',
 '    const partBlobs = []; let mustSplit = (!preferSingleFile && totalSelectedMB > 650) || (totalSelectedMB > 1250);',
 '    if (!mustSplit) {',
 '      try {',
@@ -1530,7 +1540,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    setProgress(100, "🎉 Vídeo pronto e sincronizado!");',
 '    document.getElementById("dl-box").style.display = "block";',
 '    const sumMB = partBlobs.reduce((acc, b) => acc + b.blob.size, 0) / 1048576;',
-'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.3 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
+'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.5 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
 '    document.getElementById("dl-missing").innerText = missingScenes.length ? ("⚠️ Cenas não geradas no Flow: Cena(s) " + missingScenes.join(", ") + ".") : "";',
 '    const btnContainer = document.getElementById("dl-buttons-container"); btnContainer.innerHTML = "";',
 '    partBlobs.forEach(pb => {',
@@ -1567,7 +1577,7 @@ def render_ffmpeg_wasm_assembler(raw_script, lang_label, groq_api_key, is_vertic
 is_admin = (st.session_state.get("user_role") == "admin")
 col_hdr1, col_hdr2 = st.columns([5, 1])
 with col_hdr1:
-    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.3 & SEO")
+    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.5 & SEO")
 with col_hdr2:
     st.caption(f"👤 `{st.session_state.get('user_email', '')}`")
     if st.button("🔒 Sair", use_container_width=True):
@@ -1577,8 +1587,8 @@ with col_hdr2:
 
 with st.expander("▶️ PASSO A PASSO RÁPIDO: Qual Modo escolher (Narrador, Diálogo ou Seu Próprio Áudio)"):
     st.markdown(
-        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias bíblicas, documentários de cidades e curiosidades (B-Roll puro sem apresentadores aleatórios!).\n"
-        "* **🗣️ Modo 2 (Diálogo Entre Personagens):** Para 2 personagens conversando com Lip-Sync.\n"
+        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias, receitas, produtos, documentários de cidades e curiosidades (Trava Universal de cor/formato + B-Roll puro com variedade de planos!).\n"
+        "* **🗣️ Modo 2 (Diálogo Entre Personagens):** Para 2 personagens conversando frente a frente com Lip-Sync.\n"
         "* **🎧 Modo 3 (Seu Próprio Áudio):** Suba seu `.MP3/.WAV` gravado — fatia de 8 em 8s com trava 1-para-1 e protege a sincronia mesmo se faltar cena no Flow!\n"
         "* **💡 No Google Flow:** Envie pela **Extensão VIP v2.0** (ou de 5 em 5 cenas no chat lateral) para evitar pausas por alta demanda."
     )
@@ -1618,7 +1628,7 @@ with col_top3:
 
 tab1, tab2, tab3 = st.tabs([
     "📝 1. Personagens, Roteiro & Prompts",
-    "⚡ 2. Montagem Local FFmpeg.wasm v3.3 (Sincronia Cravada)",
+    "⚡ 2. Montagem Local FFmpeg.wasm v3.5 (Sincronia Cravada)",
     "🚀 3. Kit Publicação Viral (Títulos, SEO & Capa)"
 ])
 
@@ -1640,11 +1650,11 @@ with tab1:
             use_container_width=True
         )
 
-    st.markdown("### 🎛️ Passo 1: Modo de Áudio e Upload dos Personagens")
+    st.markdown("### 🎛️ Passo 1: Modo de Áudio e Upload dos Personagens / Produto")
     audio_mode = st.radio(
         "Como será o áudio e a atuação deste vídeo?",
         [
-            "🎙️ Modo 1: Narrador Fixo (Ideal p/ Histórias Bíblicas, Documentários e Contos — B-Roll Puro)",
+            "🎙️ Modo 1: Narrador Fixo (Ideal p/ Histórias, Receitas, Produtos e Documentários — B-Roll Puro)",
             "🗣️ Modo 2: Diálogo Entre Personagens (2 Personagens Conversando com Lip-Sync)",
             "🎧 Modo 3: Usar Meu Próprio Áudio Gravado (.MP3 / .WAV — Sincronia 1:1 de 8 em 8s + Anti-Deslizamento)"
         ]
@@ -1683,19 +1693,23 @@ with tab1:
                             finally:
                                 shutil.rmtree(tmp_dir_a, ignore_errors=True)
         with cm2:
-            up_single = st.file_uploader("📸 Opcional: Subir Foto do Personagem ou Produto Fixo:", type=["png", "jpg", "jpeg", "webp"], key="up_single")
+            up_single = st.file_uploader("📸 Opcional: Subir Foto do Personagem, Prato ou Produto Fixo:", type=["png", "jpg", "jpeg", "webp"], key="up_single")
             if up_single is not None:
                 has_ref_image = True
                 st.image(up_single, width=140, caption="Referência Visual")
-                if st.button("🔍 EXTRAIR DNA FÍSICO DA FOTO (IA)", key="btn_single_dna", use_container_width=True):
-                    with st.spinner("Analisando cada detalhe na foto..."):
+                if st.button("🔍 EXTRAIR DNA VISUAL DA FOTO (IA)", key="btn_single_dna", use_container_width=True):
+                    with st.spinner("Analisando cores, formato e detalhes na foto..."):
                         dna_res, err_v = analyze_character_photo(up_single, active_api_key)
                         if err_v:
                             st.error(err_v)
                         else:
                             st.session_state["_pending_cast_sync"] = {"dna_single_char": dna_res}
                             st.rerun()
-            st.text_area("🧬 DNA Físico Fixo do Protagonista (Deixe vazio para Documentários de Cidades!):", key="dna_single_char", height=90)
+            st.text_area(
+                "🧬 Trava Visual Fixa de Personagem / Receita / Produto (Se deixar vazio, a IA detecta e cria sozinha!):",
+                key="dna_single_char",
+                height=90
+            )
 
     elif "Modo 2" in audio_mode:
         orient_label = "9:16" if is_vertical else "16:9"
@@ -1745,7 +1759,7 @@ with tab1:
     st.markdown("### 🤖 Passo 2: Gerar Roteiro pela IA ou Colar Qualquer Roteiro / Texto Puro")
     col_t1, col_t2, col_t3 = st.columns([3, 1, 1])
     with col_t1:
-        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: A História de Davi e Golias / Juiz de Fora vs Uberlândia")
+        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: Receita de Bolo de Cenoura / Davi e Golias / Juiz de Fora vs Uberlândia")
     with col_t2:
         duration_min = st.number_input("Duração (Minutos):", min_value=1, max_value=15, value=st.session_state["auto_duration_min"], step=1)
     with col_t3:
@@ -1785,7 +1799,7 @@ with tab1:
                         st.session_state["saved_script"] = script_out
                         st.rerun()
 
-        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Auto-DNA de Elenco", value=True)
+        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Trava Universal (Personagens/Receitas/Produtos)", value=True)
         lock_1to1_mode = st.checkbox(
             "🔒 Trava 1-para-1 de Blocos (Mantém 1 cena de 8s por bloco — Ideal p/ Áudio Próprio)",
             value=("Modo 3" in audio_mode or st.session_state.get("custom_audio_1to1_lock", False))
@@ -1798,7 +1812,7 @@ with tab1:
             height=275
         )
 
-    if st.button("✨ FATIAR EM 8s, TRAVAR ELENCO & GERAR PROMPTS EM LINHA ÚNICA", type="primary", use_container_width=True):
+    if st.button("✨ FATIAR EM 8s, TRAVAR CONSISTÊNCIA & GERAR PROMPTS EM LINHA ÚNICA", type="primary", use_container_width=True):
         if not script_for_prompts.strip():
             st.warning("Gere ou cole um roteiro/texto primeiro.")
         else:
@@ -1828,13 +1842,13 @@ with tab1:
 
             effective_char_lock = st.session_state.get("dna_single_char", "").strip()
             if not effective_char_lock and "Modo 2" not in audio_mode and auto_director_enabled and active_api_key:
-                with st.spinner("🧬 Verificando trava de personagens..."):
+                with st.spinner("🧬 Travando consistência visual de personagem / prato / produto..."):
                     auto_cast = generate_auto_cast_dna(video_title.strip(), script_for_prompts, style_choice, active_api_key)
                     st.session_state["auto_cast_dna"] = auto_cast
                     effective_char_lock = auto_cast
 
             if effective_char_lock and "Modo 2" not in audio_mode:
-                st.info(f"🧬 **Trava Automática de Aparência Ativada:** `{effective_char_lock}`")
+                st.info(f"🧬 **Trava Universal de Consistência Ativada em Todas as Cenas:** `{effective_char_lock}`")
 
             if auto_director_enabled and any(sc.get("needs_ai_visual") for sc in scenes):
                 prog_dir = st.empty()
@@ -1848,11 +1862,11 @@ with tab1:
 
             visual_anchor = custom_style if style_choice == "Personalizado (Definir abaixo)" else STYLE_PRESETS[style_choice]
             lang_en_name = LANGUAGES[selected_lang]["name_en"]
-            ref_tag = "Match uploaded reference character image(s). " if has_ref_image else ""
-            is_broll_doc = ("Modo 2" not in audio_mode and not effective_char_lock and "Realista" in style_choice)
+            ref_tag = "Match uploaded reference image(s). " if has_ref_image else ""
+            is_broll_doc = ("Modo 2" not in audio_mode and "Realista" in style_choice)
 
             est_mins = round((len(scenes) * 8) / 60.0, 1)
-            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Modo B-Roll Puro Ativo!")
+            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Consistência Visual v3.5 Ativa!")
             all_prompts_text = []
 
             for idx, sc in enumerate(scenes, 1):
@@ -1864,25 +1878,36 @@ with tab1:
                     active_char = "Character A" if is_a else "Character B"
                     silent_char = "Character B" if is_a else "Character A"
                     active_voice = (eff_voice_a if is_a else eff_voice_b) or "expressive native voice"
-                    cast_prefix = (f"Character A: {eff_dna_a}. " if eff_dna_a else "") + (f"Character B: {eff_dna_b}. " if eff_dna_b else "")
+                    solo_focus = bool(re.search(r'\b(?:only|alone|solo|centered only on)\b', safe_vis, re.IGNORECASE))
+                    if solo_focus:
+                        solo_dna = eff_dna_a if is_a else eff_dna_b
+                        cast_prefix = f"{active_char}: {solo_dna}. " if solo_dna else ""
+                        lip_rule = f"ONLY {active_char} appears in frame and moves mouth with natural lip-sync."
+                    else:
+                        cast_prefix = (f"Character A: {eff_dna_a}. " if eff_dna_a else "") + (f"Character B: {eff_dna_b}. " if eff_dna_b else "")
+                        lip_rule = f"ONLY {active_char} moves mouth with natural lip-sync while {silent_char} listens silently."
                     raw_p = (
                         f"{aspect_short}. {visual_anchor} {ref_tag}{cast_prefix}"
-                        f"Scene action: {safe_vis}. ONLY {active_char} moves mouth with natural lip-sync while {silent_char} listens silently. "
+                        f"Scene action: {safe_vis}. {lip_rule} "
                         f"AUDIO RULE (MANDATORY AUDIBLE SPEECH IN {lang_en_name}, ZERO SILENT VIDEO, ZERO ENGLISH, zero music): "
                         f"{active_char} ({active_voice}) speaks clearly in native {lang_en_name}: \"{clean_spoken}\""
                     )
                 elif is_silent_custom:
-                    char_clause = f"Character Appearance Lock: {effective_char_lock}. " if effective_char_lock else ""
+                    char_clause = f"Visual Consistency Lock (NEVER alter core colors, dish type, hair, or outfit): {effective_char_lock}. " if effective_char_lock else ""
                     raw_p = (
                         f"{aspect_short}. {visual_anchor} {ref_tag}{char_clause}"
                         f"Scene action: {safe_vis}. Nobody speaks to camera. "
                         f"AUDIO RULE: Silent ambient sound only, zero speech, zero narration, zero music."
                     )
                 else:
-                    char_clause = f"Character Appearance Lock (NEVER alter hair or outfit): {effective_char_lock}. " if effective_char_lock else "Pure scenic B-roll (NO TV presenter, NO person talking to camera). "
+                    char_clause = (
+                        f"Visual Consistency Lock (NEVER alter core colors, recipe/dish type, hair, or outfit): {effective_char_lock}. "
+                        if effective_char_lock else ""
+                    )
+                    broll_guard = "Pure cinema B-roll (NO TV presenter, NO person talking to camera). "
                     voice_short = get_compact_voice_profile(voice_choice, custom_voice_timbre)
                     raw_p = (
-                        f"{aspect_short}. {visual_anchor} {ref_tag}{char_clause}"
+                        f"{aspect_short}. {visual_anchor} {ref_tag}{char_clause}{broll_guard}"
                         f"Scene action: {safe_vis}. Nobody on screen speaks to camera (off-screen studio narration only). "
                         f"VOICE & LANGUAGE LOCK (MANDATORY AUDIBLE VOICEOVER IN {lang_en_name}, NEVER MUTE, ZERO EXTRA WORDS, ZERO ENGLISH, zero music): "
                         f"{voice_short} speaks ONLY this exact line in native {lang_en_name}: \"{clean_spoken}\""
@@ -1890,7 +1915,8 @@ with tab1:
 
                 p_box = re.sub(r'\s+', ' ', re.sub(r'[\r\n]+', ' ', raw_p)).strip()
                 all_prompts_text.append(f"=== CENA {idx:03d} ===\n{p_box}\n")
-                with st.expander(f"🎬 Cena {idx:03d} ({len(clean_spoken.split())} palavras) — \"{clean_spoken[:65]}...\"", expanded=(idx <= 3)):
+                exp_title = f'🎬 Cena {idx:03d} ({len(clean_spoken.split())} palavras) — "{clean_spoken[:65]}..."'
+                with st.expander(exp_title, expanded=(idx <= 3)):
                     st.code(p_box, language="text")
 
             full_txt_joined = "\n".join(all_prompts_text)
@@ -1899,7 +1925,7 @@ with tab1:
                 st.code(full_txt_joined, language="text")
 
 with tab2:
-    st.subheader(f"Montagem Local FFmpeg.wasm v3.3 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
+    st.subheader(f"Montagem Local FFmpeg.wasm v3.5 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
     is_1to1_active = bool(st.session_state.get("custom_audio_1to1_lock", False))
     render_ffmpeg_wasm_assembler(st.session_state.get("saved_script", ""), selected_lang, active_api_key, is_vertical, preserve_1to1=is_1to1_active)
 
@@ -1935,4 +1961,4 @@ with tab3:
             file_name="Kit_Publicacao_SEO_Thumbnail.txt",
             use_container_width=True
         )
-# FIM DO ARQUIVO SAAS ULTIMATE v3.3 COMPLETO
+# FIM DO ARQUIVO SAAS ULTIMATE v3.5 COMPLETO
