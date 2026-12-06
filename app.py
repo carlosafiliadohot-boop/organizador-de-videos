@@ -121,7 +121,9 @@ for k_def, v_def in {
     "voice_char_b": DEFAULT_VOICE_B,
     "uploader_reset_id": 0,
     "custom_audio_1to1_lock": False,
-    "_pending_cast_sync": {}
+    "_pending_cast_sync": {},
+    "stock_broll_zip_bytes": None,
+    "stock_broll_summary": ""
 }.items():
     if k_def not in st.session_state:
         st.session_state[k_def] = v_def
@@ -602,13 +604,20 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
                     buckets = [[] for _ in range(num_chunks)]
                     if w_json.get("words"):
                         for w_obj in w_json["words"]:
-                            mid_t = ((w_obj.get("start", 0.0) or 0.0) + (w_obj.get("end", 0.0) or 0.0)) / 2.0
-                            idx_b = min(num_chunks - 1, max(0, int(mid_t // 8.0)))
+                            w_start = w_obj.get("start", 0.0) or 0.0
+                            w_end = w_obj.get("end", w_start) or w_start
+                            mid_t = (w_start + w_end) / 2.0
+                            # Leve compensacao para frases iniciadas perto do limite de 8s nao adiantarem
+                            adj_t = max(0.0, mid_t - 0.35)
+                            idx_b = min(num_chunks - 1, max(0, int(adj_t // 8.0)))
                             buckets[idx_b].append(w_obj.get("word", ""))
                     elif w_json.get("segments"):
                         for seg in w_json["segments"]:
-                            mid_t = ((seg.get("start", 0.0) or 0.0) + (seg.get("end", 0.0) or 0.0)) / 2.0
-                            idx_b = min(num_chunks - 1, max(0, int(mid_t // 8.0)))
+                            s_start = seg.get("start", 0.0) or 0.0
+                            s_end = seg.get("end", s_start) or s_start
+                            mid_t = (s_start + s_end) / 2.0
+                            adj_t = max(0.0, mid_t - 0.35)
+                            idx_b = min(num_chunks - 1, max(0, int(adj_t // 8.0)))
                             buckets[idx_b].append(seg.get("text", ""))
                     if any(buckets):
                         for i in range(num_chunks):
@@ -641,7 +650,185 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
         shutil.rmtree(work_dir, ignore_errors=True)
     return "\n\n".join(blocks), dur, num_chunks
 
-# ======= TRAVA UNIVERSAL v3.6: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
+# ======= INTEGRAÇÃO COM BANCOS REAIS GRATUITOS: PEXELS + PIXABAY (v3.7) =======
+def generate_stock_search_queries(scenes, topic_hint, api_key):
+    clean_key = api_key.strip() if api_key else ""
+    queries = []
+    fallback_q = re.sub(r'[^a-zA-Z0-9\s]', ' ', topic_hint or "brazilian town landscape").strip() or "brazilian town landscape"
+
+    if not clean_key:
+        for sc in scenes:
+            vis = sc.get("visual", "")
+            clean_v = re.sub(r'[^a-zA-Z\s]', ' ', vis).strip()
+            words = [w for w in clean_v.split() if len(w) >= 3][:4]
+            queries.append(" ".join(words) if words else fallback_q)
+        return queries
+
+    batch_size = 25
+    all_map = {}
+    for start in range(0, len(scenes), batch_size):
+        batch = scenes[start:start + batch_size]
+        lines = [f"{start + i + 1}|Visual: {sc.get('visual', '')} | Speech: {sc.get('spoken', '')}" for i, sc in enumerate(batch)]
+        user_p = (
+            f"Topic: '{topic_hint or 'Documentary'}'\n"
+            f"For each item below, output a short 3-to-5 word stock media search query in ENGLISH for Pexels/Pixabay "
+            f"(real photography/footage keywords, NO camera jargon like '4k cinema b-roll' or 'zero text').\n"
+            f"Format strictly as: NUMBER|short english search query\n\nITEMS:\n" + "\n".join(lines)
+        )
+        out_txt, err = call_llm_text("Output ONLY 'NUMBER|3-5 word stock search query' lines.", user_p, clean_key, temperature=0.2)
+        if not err and out_txt:
+            for ln in out_txt.splitlines():
+                m = re.match(r'^\s*(\d+)\s*\|\s*(.+)$', ln.strip())
+                if m:
+                    q_clean = re.sub(r'[^a-zA-Z0-9\s]', ' ', m.group(2)).strip()
+                    q_words = q_clean.split()[:5]
+                    if q_words:
+                        all_map[int(m.group(1))] = " ".join(q_words)
+
+    for idx in range(len(scenes)):
+        queries.append(all_map.get(idx + 1, fallback_q))
+    return queries
+
+def search_pexels_media(query, pexels_key, is_vertical=False):
+    if not pexels_key:
+        return None
+    headers = {"Authorization": pexels_key.strip()}
+    orient = "portrait" if is_vertical else "landscape"
+    try:
+        rv = requests.get(
+            "https://api.pexels.com/videos/search",
+            headers=headers,
+            params={"query": query, "per_page": 5, "orientation": orient},
+            timeout=12
+        )
+        if rv.status_code == 200:
+            for vid in rv.json().get("videos", []):
+                files = vid.get("video_files", [])
+                mp4s = [vf for vf in files if vf.get("file_type") == "video/mp4" and vf.get("link")]
+                mp4s.sort(key=lambda x: abs((x.get("width") or 1280) - (720 if is_vertical else 1280)))
+                if mp4s:
+                    return ("video", mp4s[0]["link"])
+    except Exception:
+        pass
+    try:
+        rp = requests.get(
+            "https://api.pexels.com/v1/search",
+            headers=headers,
+            params={"query": query, "per_page": 5, "orientation": orient},
+            timeout=12
+        )
+        if rp.status_code == 200:
+            for ph in rp.json().get("photos", []):
+                src = ph.get("src", {})
+                url = src.get("large2x") or src.get("large") or src.get("original")
+                if url:
+                    return ("photo", url)
+    except Exception:
+        pass
+    return None
+
+def search_pixabay_media(query, pixabay_key, is_vertical=False):
+    if not pixabay_key:
+        return None
+    key_c = pixabay_key.strip()
+    try:
+        rv = requests.get(
+            "https://pixabay.com/api/videos/",
+            params={"key": key_c, "q": query, "per_page": 5, "safesearch": "true"},
+            timeout=12
+        )
+        if rv.status_code == 200:
+            for hit in rv.json().get("hits", []):
+                vids = hit.get("videos", {})
+                for k_sz in ("medium", "large", "small", "tiny"):
+                    u = vids.get(k_sz, {}).get("url")
+                    if u:
+                        return ("video", u)
+    except Exception:
+        pass
+    try:
+        rp = requests.get(
+            "https://pixabay.com/api/",
+            params={"key": key_c, "q": query, "per_page": 5, "image_type": "photo", "safesearch": "true"},
+            timeout=12
+        )
+        if rp.status_code == 200:
+            for hit in rp.json().get("hits", []):
+                u = hit.get("largeImageURL") or hit.get("webformatURL")
+                if u:
+                    return ("photo", u)
+    except Exception:
+        pass
+    return None
+
+def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixabay_key, is_vertical, ffmpeg_exe):
+    queries = generate_stock_search_queries(scenes, topic_hint, active_api_key)
+    out_w, out_h = (720, 1280) if is_vertical else (1280, 720)
+    work_dir = tempfile.mkdtemp()
+    zip_buf = io.BytesIO()
+    built_count = 0
+
+    try:
+        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for idx, q_str in enumerate(queries):
+                media_item = None
+                if pexels_key:
+                    media_item = search_pexels_media(q_str, pexels_key, is_vertical=is_vertical)
+                if not media_item and pixabay_key:
+                    media_item = search_pixabay_media(q_str, pixabay_key, is_vertical=is_vertical)
+                if not media_item and pexels_key:
+                    media_item = search_pexels_media("brazilian nature landscape", pexels_key, is_vertical=is_vertical)
+
+                out_clip = os.path.join(work_dir, f"Cena_{idx + 1:03d}.mp4")
+                ok_clip = False
+
+                if media_item:
+                    m_type, m_url = media_item
+                    raw_path = os.path.join(work_dir, f"raw_{idx}{'.mp4' if m_type == 'video' else '.jpg'}")
+                    try:
+                        r_dl = requests.get(m_url, timeout=20)
+                        if r_dl.status_code == 200 and len(r_dl.content) > 1000:
+                            with open(raw_path, "wb") as f_raw:
+                                f_raw.write(r_dl.content)
+
+                            if m_type == "video":
+                                vf_str = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps=30"
+                                cmd = [
+                                    ffmpeg_exe, "-y", "-stream_loop", "-1", "-i", raw_path, "-t", "8.0",
+                                    "-vf", vf_str, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                                    "-an", "-movflags", "+faststart", out_clip
+                                ]
+                            else:
+                                # Movimento suave (Ken Burns) em foto real para 8 segundos
+                                vf_str = f"scale={int(out_w*1.12)}:{int(out_h*1.12)},zoompan=z='min(zoom+0.0008,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=240:s={out_w}x{out_h}:fps=30"
+                                cmd = [
+                                    ffmpeg_exe, "-y", "-loop", "1", "-i", raw_path, "-t", "8.0",
+                                    "-vf", vf_str, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
+                                    "-an", "-movflags", "+faststart", out_clip
+                                ]
+                            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35)
+                            ok_clip = os.path.exists(out_clip) and os.path.getsize(out_clip) > 2000
+                    except Exception:
+                        ok_clip = False
+
+                if not ok_clip:
+                    # Fallback visual limpo sem texto quando nenhuma API de estoque retornar midia
+                    vf_solid = f"color=c=#1e293b:s={out_w}x{out_h}:d=8:r=30"
+                    subprocess.run(
+                        [ffmpeg_exe, "-y", "-f", "lavfi", "-i", vf_solid, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", out_clip],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25
+                    )
+                    ok_clip = os.path.exists(out_clip) and os.path.getsize(out_clip) > 1000
+
+                if ok_clip:
+                    zf.write(out_clip, arcname=f"Cena_{idx + 1:03d}.mp4")
+                    built_count += 1
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+    return zip_buf.getvalue(), built_count
+
+# ======= TRAVA UNIVERSAL v3.7: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
 def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
     clean_key = api_key.strip() if api_key else ""
     if not clean_key:
@@ -756,7 +943,7 @@ def generate_seo_and_thumbnail_kit(title, script_text, lang_label, aspect_label,
     )
     return call_llm_text("You are a YouTube & TikTok viral growth strategist.", seo_prompt, api_key, temperature=0.5)
 
-# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.6) =======
+# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.7) =======
 def split_spoken_into_8s_chunks(spoken_text, max_words=18):
     words_total = spoken_text.split()
     if len(words_total) <= max_words + 2:
@@ -1021,10 +1208,10 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         progress_placeholder.empty()
     return scenes
 
-# ================= MOTOR LOCAL FFMPEG.WASM v3.6 (ANTI-REPETICAO RIGOROSO + SINCRONIA 2A) =================
+# ================= MOTOR LOCAL FFMPEG.WASM v3.7 (ANTI-ADIANTAMENTO DE AUDIO + ANTI-REPETICAO) =================
 FFMPEG_WASM_HTML_LINES = [
 '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8" />',
-'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.6</title>',
+'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.7</title>',
 '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>',
 '<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" onerror="var s=document.createElement(\'script\');s.src=\'https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js\';document.head.appendChild(s);"></script>',
 '<style>',
@@ -1057,11 +1244,11 @@ FFMPEG_WASM_HTML_LINES = [
 '<div class="card">',
 '  <div class="top-row">',
 '    <div>',
-'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.6 (Zero Cenas Repetidas + Sincronia Cravada)</strong>',
-'      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e impede repeticao de clipes ao longo do video! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
+'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.7 (Sincronia Corrigida + Zero Clones)</strong>',
+'      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e ajusta o ritmo do video para o audio nao adiantar! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
 '    </div>',
 '    <div style="display:flex;gap:8px;align-items:center;">',
-'      <span class="badge">v3.6 Anti-Repeticao</span>',
+'      <span class="badge">v3.7 Sync Fix</span>',
 '      <button class="btn-sec" id="open-tab-btn">🖥️ Abrir em Aba Dedicada (+RAM)</button>',
 '    </div>',
 '  </div>',
@@ -1086,12 +1273,12 @@ FFMPEG_WASM_HTML_LINES = [
 '    <div>',
 '      <label class="lbl">🧭 3. Como ordenar e filtrar os clipes?</label>',
 '      <select id="sel-sort">',
-'        <option value="whisper">🗣️ Pareamento IA por Voz v3.6 (1 Clipe Unico por Cena + Zero Clones)</option>',
+'        <option value="whisper">🗣️ Pareamento IA por Voz v3.7 (1 Clipe Unico por Cena + Zero Clones)</option>',
 '        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome (Para vídeos mudos)</option>',
 '        <option value="alpha">🔢 Ordem Alfabética Pura dos Nomes</option>',
 '      </select>',
 '      <label class="chk-row" style="margin-top:10px;"><input type="checkbox" id="chk-drop-muted" checked /><span>🧹 Descartar clipes mudos e <b>takes duplicados da mesma fala</b></span></label>',
-'      <label class="chk-row"><input type="checkbox" id="chk-pad-missing" checked /><span>🛡️ <b>Trava Anti-Deslizamento (Áudio 2A):</b> Usar clipes extras não pareados (ou no máx. 1 reuso) apenas nos buracos que faltaram no Flow!</span></label>',
+'      <label class="chk-row"><input type="checkbox" id="chk-pad-missing" checked /><span>🛡️ <b>Trava Anti-Deslizamento (Áudio 2A):</b> Preencher buracos de cenas faltantes e casar duracao visual com o audio!</span></label>',
 '      <label class="chk-row"><input type="checkbox" id="chk-single-file" checked /><span>🎬 Entregar em <b>1 Único Arquivo .MP4 Completo</b></span></label>',
 '    </div>',
 '  </div>',
@@ -1339,7 +1526,6 @@ FFMPEG_WASM_HTML_LINES = [
 '  const missingScenes = []; for (let i = 0; i < numScenes; i++) { if (!sceneToClipMap.has(i)) missingScenes.push(i + 1); }',
 '  let kept = [], paddedCount = 0;',
 '  if (padMissingSlots && sceneToClipMap.size > 0) {',
-'    // Prioriza clipes unicos do pacote que sobraram antes de reusar qualquer cena, e limita no maximo 1 reuso por clipe!',
 '    const singleReusePool = [];',
 '    for (let i = 0; i < numScenes; i++) { if (sceneToClipMap.has(i)) singleReusePool.push(sceneToClipMap.get(i)); }',
 '    let extraPtr = 0, reusePtr = 0;',
@@ -1349,11 +1535,11 @@ FFMPEG_WASM_HTML_LINES = [
 '      } else if (extraPtr < unusedUniqueExtras.length) {',
 '        const exClip = unusedUniqueExtras[extraPtr++];',
 '        paddedCount++;',
-'        kept.push({ name: "Extra_Unico_Cena_" + (i + 1) + "_" + exClip.name, duration: 8.0, byteLength: exClip.byteLength || 0, sizeHint: exClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Clipe inedito do pacote usado na lacuna)", getUint8: exClip.getUint8 });',
+'        kept.push({ name: "Extra_Unico_Cena_" + (i + 1) + "_" + exClip.name, duration: exClip.duration || 8.0, byteLength: exClip.byteLength || 0, sizeHint: exClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Clipe inedito do pacote usado na lacuna)", getUint8: exClip.getUint8 });',
 '      } else if (reusePtr < singleReusePool.length) {',
 '        const fallbackClip = singleReusePool[reusePtr++];',
 '        paddedCount++;',
-'        kept.push({ name: "Preenchimento_Unico_Cena_" + (i + 1) + ".mp4", duration: 8.0, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento de sincronia - max 1 reuso)", getUint8: fallbackClip.getUint8 });',
+'        kept.push({ name: "Preenchimento_Unico_Cena_" + (i + 1) + ".mp4", duration: fallbackClip.duration || 8.0, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento de sincronia - max 1 reuso)", getUint8: fallbackClip.getUint8 });',
 '      }',
 '    }',
 '  } else {',
@@ -1416,13 +1602,28 @@ FFMPEG_WASM_HTML_LINES = [
 '    finalBytes = ffMux.FS("readFile", "joined.mp4").slice();',
 '  } finally { safeCloseFFmpeg(ffMux); }',
 '  if (voiceFile) {',
-'    setProgress(progStart + progSpan * 0.90, "🎙️ " + labelPrefix + "Sincronizando sua locucao principal completa..."); await yieldUI();',
+'    setProgress(progStart + progSpan * 0.90, "🎙️ " + labelPrefix + "Sincronizando duracao e locucao principal..."); await yieldUI();',
+'    const estVideoSec = clipsSlice.reduce((acc, c) => acc + (c.duration || 8.0), 0);',
+'    let audioSec = estVideoSec;',
+'    try {',
+'      const AudioCtx = window.AudioContext || window.webkitAudioContext, actxA = new AudioCtx();',
+'      const abVoice = await actxA.decodeAudioData(await voiceFile.arrayBuffer());',
+'      audioSec = abVoice.duration || estVideoSec;',
+'      try { await actxA.close(); } catch (e) {}',
+'    } catch (e) {}',
 '    let ffVoice = await createFreshFFmpegSingleThread();',
 '    try {',
 '      const vIn = "v." + (voiceFile.name.split(".").pop() || "mp3");',
 '      ffVoice.FS("writeFile", "base.mp4", finalBytes); finalBytes = null;',
 '      ffVoice.FS("writeFile", vIn, new Uint8Array(await voiceFile.arrayBuffer()));',
-'      await runFFmpegSafe(ffVoice, ["-i", "base.mp4", "-i", vIn, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "voiced.mp4"]);',
+'      // Se o audio for mais longo que a soma dos clipes (ex: clipes de ~7s), ajusta levemente o ritmo visual para nao adiantar o audio',
+'      const ratio = (estVideoSec > 1 && audioSec > estVideoSec + 1.0) ? Math.min(1.35, audioSec / estVideoSec) : 1.0;',
+'      if (ratio > 1.02) {',
+'        logMsg("⏱️ Ajustando ritmo visual (" + ratio.toFixed(2) + "x) para o audio nao adiantar em relacao as cenas...");',
+'        await runFFmpegSafe(ffVoice, ["-i", "base.mp4", "-i", vIn, "-filter_complex", "[0:v]setpts=" + ratio.toFixed(4) + "*PTS[vout]", "-map", "[vout]", "-map", "1:a:0", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-c:a", "aac", "-b:a", "160k", "-shortest", "voiced.mp4"]);',
+'      } else {',
+'        await runFFmpegSafe(ffVoice, ["-i", "base.mp4", "-i", vIn, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "voiced.mp4"]);',
+'      }',
 '      if (!bgmFile) return new Blob([ffVoice.FS("readFile", "voiced.mp4")], { type: "video/mp4" });',
 '      finalBytes = ffVoice.FS("readFile", "voiced.mp4").slice();',
 '    } finally { safeCloseFFmpeg(ffVoice); }',
@@ -1555,7 +1756,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    setProgress(100, "🎉 Vídeo pronto e sincronizado!");',
 '    document.getElementById("dl-box").style.display = "block";',
 '    const sumMB = partBlobs.reduce((acc, b) => acc + b.blob.size, 0) / 1048576;',
-'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.6 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
+'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.7 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
 '    document.getElementById("dl-missing").innerText = missingScenes.length ? ("⚠️ Cenas não geradas no Flow: Cena(s) " + missingScenes.join(", ") + ".") : "";',
 '    const btnContainer = document.getElementById("dl-buttons-container"); btnContainer.innerHTML = "";',
 '    partBlobs.forEach(pb => {',
@@ -1592,7 +1793,7 @@ def render_ffmpeg_wasm_assembler(raw_script, lang_label, groq_api_key, is_vertic
 is_admin = (st.session_state.get("user_role") == "admin")
 col_hdr1, col_hdr2 = st.columns([5, 1])
 with col_hdr1:
-    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.6 & SEO")
+    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.7 & SEO")
 with col_hdr2:
     st.caption(f"👤 `{st.session_state.get('user_email', '')}`")
     if st.button("🔒 Sair", use_container_width=True):
@@ -1600,12 +1801,12 @@ with col_hdr2:
             del st.session_state[k]
         st.rerun()
 
-with st.expander("▶️ PASSO A PASSO RÁPIDO: Qual Modo escolher (Narrador, Diálogo ou Seu Próprio Áudio)"):
+with st.expander("▶️ PASSO A PASSO RÁPIDO: Qual Modo escolher (Narrador, Diálogo, Seu Áudio ou Pexels/Pixabay)"):
     st.markdown(
-        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias, receitas, produtos, documentários de cidades e curiosidades (Zero clichês repetitivos e zero placas distorcidas!).\n"
+        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias, receitas, produtos, documentários de cidades e curiosidades.\n"
         "* **🗣️ Modo 2 (Diálogo Entre Personagens):** Para 2 personagens conversando frente a frente com Lip-Sync.\n"
-        "* **🎧 Modo 3 (Seu Próprio Áudio):** Suba seu `.MP3/.WAV` gravado — fatia de 8 em 8s com trava 1-para-1 e impede repetições múltiplas na montagem!\n"
-        "* **💡 No Google Flow:** Envie pela **Extensão VIP v2.0** (ou de 5 em 5 cenas no chat lateral) para evitar pausas por alta demanda."
+        "* **🎧 Modo 3 (Seu Próprio Áudio):** Suba seu `.MP3/.WAV` gravado — fatia de 8 em 8s com compensação para o áudio não adiantar!\n"
+        "* **🖼️ Pexels & Pixabay (B-Roll Real):** Gere um `.ZIP` com fotos/vídeos reais de estoque convertidos em clipes de 8s prontos para a Aba 2."
     )
 
 col_top1, col_top2, col_top3 = st.columns([1.1, 1.1, 1.6])
@@ -1622,10 +1823,14 @@ with col_top2:
 with col_top3:
     if is_admin:
         admin_secret_key = ""
+        pexels_secret_key = ""
+        pixabay_secret_key = ""
         try:
             admin_secret_key = str(st.secrets.get("API_KEY", "") or st.secrets.get("GEMINI_API_KEY", "")).strip()
+            pexels_secret_key = str(st.secrets.get("PEXELS_API_KEY", "")).strip()
+            pixabay_secret_key = str(st.secrets.get("PIXABAY_API_KEY", "")).strip()
         except Exception:
-            admin_secret_key = ""
+            pass
         override_key = st.text_input(
             "🔑 Modo Admin (Sua chave oculta já está ativa — ou cole outra):",
             value="",
@@ -1633,6 +1838,9 @@ with col_top3:
             placeholder="Usando sua API_KEY oculta automaticamente"
         )
         active_api_key = override_key.strip() if override_key.strip() else admin_secret_key
+        with st.expander("🖼️ Chaves Opcionais Pexels / Pixabay (Banco de Imagens Reais)"):
+            pexels_key = st.text_input("Pexels API Key:", value=pexels_secret_key, type="password")
+            pixabay_key = st.text_input("Pixabay API Key:", value=pixabay_secret_key, type="password")
     else:
         active_api_key = st.text_input(
             "🔑 Sua Chave Gratuita Groq ('gsk_...' — cole e aperte ENTER):",
@@ -1640,10 +1848,13 @@ with col_top3:
             type="password",
             placeholder="Pegue grátis em console.groq.com/keys"
         ).strip()
+        with st.expander("🖼️ Chaves Opcionais Pexels / Pixabay (Banco de Imagens Reais)"):
+            pexels_key = st.text_input("Sua chave Pexels (Opcional):", value="", type="password")
+            pixabay_key = st.text_input("Sua chave Pixabay (Opcional):", value="", type="password")
 
 tab1, tab2, tab3 = st.tabs([
     "📝 1. Personagens, Roteiro & Prompts",
-    "⚡ 2. Montagem Local FFmpeg.wasm v3.6 (Zero Repetições)",
+    "⚡ 2. Montagem Local FFmpeg.wasm v3.7 (Sync Corrigida)",
     "🚀 3. Kit Publicação Viral (Títulos, SEO & Capa)"
 ])
 
@@ -1814,7 +2025,7 @@ with tab1:
                         st.session_state["saved_script"] = script_out
                         st.rerun()
 
-        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.6)", value=True)
+        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.7)", value=True)
         lock_1to1_mode = st.checkbox(
             "🔒 Trava 1-para-1 de Blocos (Mantém 1 cena de 8s por bloco — Ideal p/ Áudio Próprio)",
             value=("Modo 3" in audio_mode or st.session_state.get("custom_audio_1to1_lock", False))
@@ -1881,7 +2092,7 @@ with tab1:
             is_broll_doc = ("Modo 2" not in audio_mode and "Realista" in style_choice)
 
             est_mins = round((len(scenes) * 8) / 60.0, 1)
-            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Anti-Clichês v3.6 Ativo!")
+            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Sync & Anti-Clichês v3.7 Ativo!")
             all_prompts_text = []
 
             for idx, sc in enumerate(scenes, 1):
@@ -1939,8 +2150,35 @@ with tab1:
             with st.expander("📋 Ou copie todos os prompts de uma vez para colar na Extensão VIP v2.0"):
                 st.code(full_txt_joined, language="text")
 
+        st.markdown("---")
+        st.markdown("### 🌐 Gerar Pacote .ZIP com Imagens/Vídeos Reais (Pexels & Pixabay)")
+        st.caption("Busca mídias reais nas APIs gratuitas do Pexels/Pixabay e gera um .ZIP de clipes de 8s para você subir direto na Aba 2.")
+        if st.button("📥 BUSCAR MÍDIAS REAIS (PEXELS / PIXABAY) E GERAR .ZIP PARA A ABA 2", use_container_width=True):
+            cur_scenes = extract_scenes_for_prompts(st.session_state.get("saved_script", ""), selected_lang, preserve_1to1_blocks=lock_1to1_mode)
+            if not cur_scenes:
+                st.warning("Gere ou cole um roteiro primeiro.")
+            elif not (pexels_key or pixabay_key):
+                st.warning("Informe pelo menos uma chave de API do Pexels ou do Pixabay.")
+            else:
+                with st.spinner("Baixando mídias reais do Pexels/Pixabay e convertendo clipes de 8s..."):
+                    z_bytes, n_ok = render_stock_broll_zip(
+                        cur_scenes, video_title.strip(), active_api_key, pexels_key, pixabay_key, is_vertical, get_ffmpeg()
+                    )
+                    st.session_state["stock_broll_zip_bytes"] = z_bytes
+                    st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes de estoque reais prontos no .ZIP!"
+
+        if st.session_state.get("stock_broll_zip_bytes"):
+            st.success(st.session_state.get("stock_broll_summary", ""))
+            st.download_button(
+                "💾 BAIXAR .ZIP DE MÍDIAS REAIS (PEXELS / PIXABAY)",
+                data=st.session_state["stock_broll_zip_bytes"],
+                file_name="Midias_Reais_Pexels_Pixabay.zip",
+                mime="application/zip",
+                use_container_width=True
+            )
+
 with tab2:
-    st.subheader(f"Montagem Local FFmpeg.wasm v3.6 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
+    st.subheader(f"Montagem Local FFmpeg.wasm v3.7 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
     is_1to1_active = bool(st.session_state.get("custom_audio_1to1_lock", False))
     render_ffmpeg_wasm_assembler(st.session_state.get("saved_script", ""), selected_lang, active_api_key, is_vertical, preserve_1to1=is_1to1_active)
 
@@ -1976,4 +2214,4 @@ with tab3:
             file_name="Kit_Publicacao_SEO_Thumbnail.txt",
             use_container_width=True
         )
-# FIM DO ARQUIVO SAAS ULTIMATE v3.6 COMPLETO
+# FIM DO ARQUIVO SAAS ULTIMATE v3.7 COMPLETO
