@@ -160,13 +160,13 @@ LANGUAGES = {
         "sr_code": "fr-FR",
         "whisper_code": "fr",
         "name_en": "French (fr-FR)",
-        "end_keywords": ["prochaine video", "laissez un commentaire", "a bientot", "merci d avoir regarde", "abonnez vous"]
+        "end_keywords": ["prochaine video", "laissez un comentario", "a bientot", "merci d avoir regarde", "abonnez vous"]
     },
     "🇮🇹 Italiano (Itália)": {
         "sr_code": "it-IT",
         "whisper_code": "it",
         "name_en": "Italian (it-IT)",
-        "end_keywords": ["prossimo video", "lascia un commento", "a presto", "grazie per aver guardato", "iscriviti"]
+        "end_keywords": ["prossimo video", "lascia un comentario", "a presto", "grazie per aver guardato", "iscriviti"]
     }
 }
 
@@ -607,7 +607,6 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
                             w_start = w_obj.get("start", 0.0) or 0.0
                             w_end = w_obj.get("end", w_start) or w_start
                             mid_t = (w_start + w_end) / 2.0
-                            # Leve compensacao para frases iniciadas perto do limite de 8s nao adiantarem
                             adj_t = max(0.0, mid_t - 0.35)
                             idx_b = min(num_chunks - 1, max(0, int(adj_t // 8.0)))
                             buckets[idx_b].append(w_obj.get("word", ""))
@@ -799,7 +798,6 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                                     "-an", "-movflags", "+faststart", out_clip
                                 ]
                             else:
-                                # Movimento suave (Ken Burns) em foto real para 8 segundos
                                 vf_str = f"scale={int(out_w*1.12)}:{int(out_h*1.12)},zoompan=z='min(zoom+0.0008,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=240:s={out_w}x{out_h}:fps=30"
                                 cmd = [
                                     ffmpeg_exe, "-y", "-loop", "1", "-i", raw_path, "-t", "8.0",
@@ -812,7 +810,6 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                         ok_clip = False
 
                 if not ok_clip:
-                    # Fallback visual limpo sem texto quando nenhuma API de estoque retornar midia
                     vf_solid = f"color=c=#1e293b:s={out_w}x{out_h}:d=8:r=30"
                     subprocess.run(
                         [ffmpeg_exe, "-y", "-f", "lavfi", "-i", vf_solid, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", out_clip],
@@ -1616,7 +1613,6 @@ FFMPEG_WASM_HTML_LINES = [
 '      const vIn = "v." + (voiceFile.name.split(".").pop() || "mp3");',
 '      ffVoice.FS("writeFile", "base.mp4", finalBytes); finalBytes = null;',
 '      ffVoice.FS("writeFile", vIn, new Uint8Array(await voiceFile.arrayBuffer()));',
-'      // Se o audio for mais longo que a soma dos clipes (ex: clipes de ~7s), ajusta levemente o ritmo visual para nao adiantar o audio',
 '      const ratio = (estVideoSec > 1 && audioSec > estVideoSec + 1.0) ? Math.min(1.35, audioSec / estVideoSec) : 1.0;',
 '      if (ratio > 1.02) {',
 '        logMsg("⏱️ Ajustando ritmo visual (" + ratio.toFixed(2) + "x) para o audio nao adiantar em relacao as cenas...");',
@@ -2150,32 +2146,36 @@ with tab1:
             with st.expander("📋 Ou copie todos os prompts de uma vez para colar na Extensão VIP v2.0"):
                 st.code(full_txt_joined, language="text")
 
-        st.markdown("---")
-        st.markdown("### 🌐 Gerar Pacote .ZIP com Imagens/Vídeos Reais (Pexels & Pixabay)")
-        st.caption("Busca mídias reais nas APIs gratuitas do Pexels/Pixabay e gera um .ZIP de clipes de 8s para você subir direto na Aba 2.")
-        if st.button("📥 BUSCAR MÍDIAS REAIS (PEXELS / PIXABAY) E GERAR .ZIP PARA A ABA 2", use_container_width=True):
-            cur_scenes = extract_scenes_for_prompts(st.session_state.get("saved_script", ""), selected_lang, preserve_1to1_blocks=lock_1to1_mode)
-            if not cur_scenes:
-                st.warning("Gere ou cole um roteiro primeiro.")
-            elif not (pexels_key or pixabay_key):
-                st.warning("Informe pelo menos uma chave de API do Pexels ou do Pixabay.")
-            else:
-                with st.spinner("Baixando mídias reais do Pexels/Pixabay e convertendo clipes de 8s..."):
-                    z_bytes, n_ok = render_stock_broll_zip(
-                        cur_scenes, video_title.strip(), active_api_key, pexels_key, pixabay_key, is_vertical, get_ffmpeg()
-                    )
-                    st.session_state["stock_broll_zip_bytes"] = z_bytes
-                    st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes de estoque reais prontos no .ZIP!"
+    st.markdown("---")
+    st.markdown("### 🌐 Gerar Pacote .ZIP com Imagens/Vídeos Reais (Pexels & Pixabay)")
+    st.caption("Busca mídias reais nas APIs gratuitas do Pexels/Pixabay e gera um .ZIP de clipes de 8s para você subir direto na Aba 2.")
+    if st.button("📥 BUSCAR MÍDIAS REAIS (PEXELS / PIXABAY) E GERAR .ZIP PARA A ABA 2", key="btn_stock_broll_zip", use_container_width=True):
+        cur_script = (script_for_prompts if 'script_for_prompts' in locals() and script_for_prompts.strip() else st.session_state.get("saved_script", "")).strip()
+        if not cur_script:
+            st.warning("Cole ou gere um roteiro na caixa acima primeiro.")
+        elif not (pexels_key or pixabay_key):
+            st.warning("Informe pelo menos uma chave de API do Pexels ou do Pixabay no topo direito.")
+        else:
+            st.session_state["saved_script"] = cur_script
+            cur_scenes = extract_scenes_for_prompts(cur_script, selected_lang, preserve_1to1_blocks=lock_1to1_mode)
+            cur_title = video_title.strip() if 'video_title' in locals() and video_title else ""
+            with st.spinner("Baixando mídias reais do Pexels/Pixabay e convertendo clipes de 8s..."):
+                z_bytes, n_ok = render_stock_broll_zip(
+                    cur_scenes, cur_title, active_api_key, pexels_key, pixabay_key, is_vertical, get_ffmpeg()
+                )
+                st.session_state["stock_broll_zip_bytes"] = z_bytes
+                st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes de estoque reais prontos no .ZIP!"
 
-        if st.session_state.get("stock_broll_zip_bytes"):
-            st.success(st.session_state.get("stock_broll_summary", ""))
-            st.download_button(
-                "💾 BAIXAR .ZIP DE MÍDIAS REAIS (PEXELS / PIXABAY)",
-                data=st.session_state["stock_broll_zip_bytes"],
-                file_name="Midias_Reais_Pexels_Pixabay.zip",
-                mime="application/zip",
-                use_container_width=True
-            )
+    if st.session_state.get("stock_broll_zip_bytes"):
+        st.success(st.session_state.get("stock_broll_summary", ""))
+        st.download_button(
+            "💾 BAIXAR .ZIP DE MÍDIAS REAIS (PEXELS / PIXABAY)",
+            data=st.session_state["stock_broll_zip_bytes"],
+            file_name="Midias_Reais_Pexels_Pixabay.zip",
+            mime="application/zip",
+            key="dl_stock_broll_zip",
+            use_container_width=True
+        )
 
 with tab2:
     st.subheader(f"Montagem Local FFmpeg.wasm v3.7 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
