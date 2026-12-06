@@ -14,6 +14,7 @@ import tempfile
 import threading
 import subprocess
 import unicodedata
+from urllib.parse import quote
 import requests
 import streamlit as st
 import streamlit.components.v1 as components
@@ -649,61 +650,138 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
         shutil.rmtree(work_dir, ignore_errors=True)
     return "\n\n".join(blocks), dur, num_chunks
 
-# ======= INTEGRAÇÃO COM BANCOS REAIS GRATUITOS: PEXELS + PIXABAY (v3.7 FILTRADO) =======
+# ======= INTEGRAÇÃO COM CIDADES REAIS (WIKIMEDIA COMMONS + PEXELS + PIXABAY v3.8) =======
 STOCK_BLOCK_WORDS = (
     "green screen", "chroma", "subscribe", "vote", "ballot", "sign", "text",
     "billboard", "shopping", "blimp", "airship", "cargo ship", "container ship",
     "snow", "snowy", "blizzard", "beach", "bikini", "black and white", "monochrome",
-    "udders", "cow udder", "cartoon", "animation", "3d render", "logo", "banner"
+    "udders", "cow udder", "cartoon", "animation", "3d render", "logo", "banner",
+    "coat of arms", "flag of", "map of", "diagram", "logo"
 )
+
+COMMON_CITY_CANDIDATES = [
+    "Montes Claros", "Governador Valadares", "Juiz de Fora", "Uberlândia", "Uberlandia",
+    "Belo Horizonte", "Pouso Alegre", "Varginha", "Ipatinga", "Teófilo Otoni", "Teofilo Otoni",
+    "Poços de Caldas", "Pocos de Caldas", "Sete Lagoas", "Divinópolis", "Divinopolis",
+    "Ouro Preto", "Tiradentes", "Diamantina", "São João del-Rei", "Sao Joao del-Rei",
+    "Juruaia", "Lavras", "Passos", "Araguari", "Patos de Minas", "Itabira", "Conselheiro Lafaiete"
+]
 
 def _is_clean_stock_hit(label_text, video_url=""):
     hay = f"{label_text} {video_url}".lower()
     return not any(bad in hay for bad in STOCK_BLOCK_WORDS)
 
+def _detect_cities_in_text(text, topic_hint=""):
+    found = []
+    combined = f"{topic_hint} {text}"
+    for c_name in COMMON_CITY_CANDIDATES:
+        if re.search(r'\b' + re.escape(c_name) + r'\b', combined, flags=re.IGNORECASE):
+            if c_name not in found:
+                found.append(c_name)
+    return found
+
+def search_wikimedia_city_media(query_text, used_urls=None):
+    if used_urls is None:
+        used_urls = set()
+    headers = {"User-Agent": "EstudioProVideoBot/3.8 (contact@estudiopro.app)"}
+    try:
+        r = requests.get(
+            "https://commons.wikimedia.org/w/api.php",
+            headers=headers,
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrsearch": f"filetype:bitmap {query_text}",
+                "gsrnamespace": "6",
+                "gsrlimit": "12",
+                "prop": "imageinfo",
+                "iiprop": "url|size|mime",
+                "iiurlwidth": "1280",
+                "format": "json"
+            },
+            timeout=14
+        )
+        if r.status_code == 200:
+            pages = r.json().get("query", {}).get("pages", {})
+            candidates = []
+            for _, pdata in pages.items():
+                title_p = pdata.get("title", "")
+                if not _is_clean_stock_hit(title_p):
+                    continue
+                if any(ext in title_p.lower() for ext in (".svg", ".gif", ".tiff", ".tif", ".ogg", ".webm")):
+                    continue
+                ii_list = pdata.get("imageinfo", [])
+                if not ii_list:
+                    continue
+                info = ii_list[0]
+                w = info.get("width") or 0
+                h = info.get("height") or 0
+                url = info.get("thumburl") or info.get("url") or ""
+                if not url or url in used_urls or w < 600 or h < 350:
+                    continue
+                if not _is_clean_stock_hit(title_p, url):
+                    continue
+                candidates.append((w * h, url))
+            candidates.sort(key=lambda x: x[0], reverse=True)
+            if candidates:
+                chosen = candidates[0][1]
+                used_urls.add(chosen)
+                return ("photo", chosen)
+    except Exception:
+        pass
+    return None
+
 def generate_stock_search_queries(scenes, topic_hint, api_key):
     clean_key = api_key.strip() if api_key else ""
     queries = []
-    base_topic = re.sub(r'[^a-zA-Z0-9\s]', ' ', topic_hint or "brazilian city landscape").strip()
-    fallback_q = f"{base_topic} aerial landscape".strip() if base_topic else "brazilian city aerial landscape"
+    cities_all = _detect_cities_in_text(" ".join(s.get("spoken", "") for s in scenes), topic_hint)
+    base_topic = re.sub(r'[^a-zA-Z0-9\s]', ' ', topic_hint or "Minas Gerais Brazil").strip()
+    fallback_q = f"{base_topic} cidade".strip() if base_topic else "Minas Gerais cidade"
 
     if not clean_key:
-        for sc in scenes:
-            vis = re.sub(r'[^a-zA-Z\s]', ' ', sc.get("visual", "")).strip()
-            ignore = {"video", "footage", "shot", "view", "scene", "cinematic", "4k", "zero", "text", "no", "with", "the", "and", "from"}
-            words = [w for w in vis.split() if len(w) >= 3 and w.lower() not in ignore][:4]
-            queries.append(" ".join(words) if words else fallback_q)
+        for idx, sc in enumerate(scenes):
+            sc_cities = _detect_cities_in_text(sc.get("spoken", ""), topic_hint)
+            city_pick = sc_cities[0] if sc_cities else (cities_all[idx % len(cities_all)] if cities_all else fallback_q)
+            queries.append(f"{city_pick} Minas Gerais")
         return queries
 
     batch_size = 25
     all_map = {}
     for start in range(0, len(scenes), batch_size):
         batch = scenes[start:start + batch_size]
-        lines = [f"{start + i + 1}|Visual: {sc.get('visual', '')} | Speech: {sc.get('spoken', '')}" for i, sc in enumerate(batch)]
+        lines = []
+        for i, sc in enumerate(batch):
+            sc_cities = _detect_cities_in_text(sc.get("spoken", ""), topic_hint)
+            c_str = ", ".join(sc_cities) if sc_cities else (cities_all[(start + i) % len(cities_all)] if cities_all else topic_hint)
+            lines.append(f"{start + i + 1}|CityHint: {c_str}|Speech: {sc.get('spoken', '')}")
+
         user_p = (
-            f"Topic: '{topic_hint or 'Brazilian documentary'}'\n"
-            f"For each item below, write a clean 3-to-4 word ENGLISH stock search query for Pexels/Pixabay "
-            f"showing real physical places, landscapes, roads, agriculture, or urban architecture in Brazil. "
-            f"NEVER use words like: vote, subscribe, green screen, sign, text, snow, beach, ship, blimp, office.\n"
-            f"Format strictly as: NUMBER|clean english query\n\nITEMS:\n" + "\n".join(lines)
+            f"Overall Topic: '{topic_hint or 'Brazilian cities'}'\n"
+            f"For each numbered item below, output a real-world search query (3 to 5 words) combining the actual city name from CityHint "
+            f"(e.g. 'Montes Claros Minas Gerais', 'Governador Valadares rio doce') with real places/landmarks/streets/parks/hills. "
+            f"NEVER output generic stock clichés like 'vote', 'subscribe', 'green screen', 'snow', 'beach', 'blimp', 'ship', 'sign'.\n"
+            f"Format strictly as: NUMBER|city place search query\n\nITEMS:\n" + "\n".join(lines)
         )
-        out_txt, err = call_llm_text("Output ONLY 'NUMBER|clean english query' lines.", user_p, clean_key, temperature=0.2)
+        out_txt, err = call_llm_text("Output ONLY 'NUMBER|city place search query' lines using real Brazilian city names.", user_p, clean_key, temperature=0.2)
         if not err and out_txt:
             for ln in out_txt.splitlines():
                 m = re.match(r'^\s*(\d+)\s*\|\s*(.+)$', ln.strip())
                 if m:
-                    q_clean = re.sub(r'[^a-zA-Z0-9\s]', ' ', m.group(2)).strip()
-                    q_words = [w for w in q_clean.split() if w.lower() not in {"vote", "subscribe", "sign", "text", "snow", "beach", "ship", "blimp"}][:4]
-                    if q_words:
-                        all_map[int(m.group(1))] = " ".join(q_words)
+                    q_clean = re.sub(r'[^\w\sÀ-ÿ-]', ' ', m.group(2)).strip()
+                    if len(q_clean) >= 3:
+                        all_map[int(m.group(1))] = q_clean
 
     for idx in range(len(scenes)):
-        queries.append(all_map.get(idx + 1, fallback_q))
+        sc_cities = _detect_cities_in_text(scenes[idx].get("spoken", ""), topic_hint)
+        default_q = f"{sc_cities[0]} Minas Gerais" if sc_cities else fallback_q
+        queries.append(all_map.get(idx + 1, default_q))
     return queries
 
-def search_pexels_media(query, pexels_key, is_vertical=False):
+def search_pexels_media(query, pexels_key, is_vertical=False, used_urls=None):
     if not pexels_key:
         return None
+    if used_urls is None:
+        used_urls = set()
     headers = {"Authorization": pexels_key.strip()}
     orient = "portrait" if is_vertical else "landscape"
     try:
@@ -719,9 +797,10 @@ def search_pexels_media(query, pexels_key, is_vertical=False):
                 if not _is_clean_stock_hit(page_url):
                     continue
                 files = vid.get("video_files", [])
-                mp4s = [vf for vf in files if vf.get("file_type") == "video/mp4" and vf.get("link") and _is_clean_stock_hit(page_url, vf.get("link", ""))]
+                mp4s = [vf for vf in files if vf.get("file_type") == "video/mp4" and vf.get("link") and vf.get("link") not in used_urls and _is_clean_stock_hit(page_url, vf.get("link", ""))]
                 mp4s.sort(key=lambda x: abs((x.get("width") or 1280) - (720 if is_vertical else 1280)))
                 if mp4s:
+                    used_urls.add(mp4s[0]["link"])
                     return ("video", mp4s[0]["link"])
     except Exception:
         pass
@@ -739,15 +818,18 @@ def search_pexels_media(query, pexels_key, is_vertical=False):
                     continue
                 src = ph.get("src", {})
                 url = src.get("large2x") or src.get("large") or src.get("original")
-                if url:
+                if url and url not in used_urls:
+                    used_urls.add(url)
                     return ("photo", url)
     except Exception:
         pass
     return None
 
-def search_pixabay_media(query, pixabay_key, is_vertical=False):
+def search_pixabay_media(query, pixabay_key, is_vertical=False, used_urls=None):
     if not pixabay_key:
         return None
+    if used_urls is None:
+        used_urls = set()
     key_c = pixabay_key.strip()
     try:
         rv = requests.get(
@@ -763,7 +845,8 @@ def search_pixabay_media(query, pixabay_key, is_vertical=False):
                 vids = hit.get("videos", {})
                 for k_sz in ("medium", "large", "small", "tiny"):
                     u = vids.get(k_sz, {}).get("url")
-                    if u and _is_clean_stock_hit(tags_txt, u):
+                    if u and u not in used_urls and _is_clean_stock_hit(tags_txt, u):
+                        used_urls.add(u)
                         return ("video", u)
     except Exception:
         pass
@@ -779,7 +862,8 @@ def search_pixabay_media(query, pixabay_key, is_vertical=False):
                 if not _is_clean_stock_hit(tags_txt):
                     continue
                 u = hit.get("largeImageURL") or hit.get("webformatURL")
-                if u:
+                if u and u not in used_urls:
+                    used_urls.add(u)
                     return ("photo", u)
     except Exception:
         pass
@@ -791,17 +875,36 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
     work_dir = tempfile.mkdtemp()
     zip_buf = io.BytesIO()
     built_count = 0
+    city_real_count = 0
+    used_urls = set()
 
     try:
         with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
             for idx, q_str in enumerate(queries):
                 media_item = None
-                if pexels_key:
-                    media_item = search_pexels_media(q_str, pexels_key, is_vertical=is_vertical)
-                if not media_item and pixabay_key:
-                    media_item = search_pixabay_media(q_str, pixabay_key, is_vertical=is_vertical)
+                sc_cities = _detect_cities_in_text(scenes[idx].get("spoken", ""), topic_hint)
+
+                # 1) Prioriza fotos reais da cidade na Wikimedia Commons
+                if sc_cities:
+                    media_item = search_wikimedia_city_media(f"{sc_cities[0]} Minas Gerais", used_urls=used_urls)
+                    if not media_item:
+                        media_item = search_wikimedia_city_media(sc_cities[0], used_urls=used_urls)
+                    if media_item:
+                        city_real_count += 1
+
+                # 2) Busca na query específica do Pexels/Pixabay
                 if not media_item and pexels_key:
-                    media_item = search_pexels_media("brazilian nature landscape", pexels_key, is_vertical=is_vertical)
+                    media_item = search_pexels_media(q_str, pexels_key, is_vertical=is_vertical, used_urls=used_urls)
+                if not media_item and pixabay_key:
+                    media_item = search_pixabay_media(q_str, pixabay_key, is_vertical=is_vertical, used_urls=used_urls)
+
+                # 3) Fallback na Wikimedia Commons com o termo ou tema geral
+                if not media_item:
+                    media_item = search_wikimedia_city_media(q_str, used_urls=used_urls) or search_wikimedia_city_media("Minas Gerais cidade", used_urls=used_urls)
+
+                # 4) Último recurso limpo no Pexels
+                if not media_item and pexels_key:
+                    media_item = search_pexels_media("brazil green hills road", pexels_key, is_vertical=is_vertical, used_urls=used_urls)
 
                 out_clip = os.path.join(work_dir, f"Cena_{idx + 1:03d}.mp4")
                 ok_clip = False
@@ -810,8 +913,8 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                     m_type, m_url = media_item
                     raw_path = os.path.join(work_dir, f"raw_{idx}{'.mp4' if m_type == 'video' else '.jpg'}")
                     try:
-                        r_dl = requests.get(m_url, timeout=20)
-                        if r_dl.status_code == 200 and len(r_dl.content) > 1000:
+                        r_dl = requests.get(m_url, headers={"User-Agent": "EstudioProVideoBot/3.8"}, timeout=22)
+                        if r_dl.status_code == 200 and len(r_dl.content) > 1500:
                             with open(raw_path, "wb") as f_raw:
                                 f_raw.write(r_dl.content)
 
@@ -848,9 +951,9 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 
-    return zip_buf.getvalue(), built_count
+    return zip_buf.getvalue(), built_count, city_real_count
 
-# ======= TRAVA UNIVERSAL v3.7: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
+# ======= TRAVA UNIVERSAL v3.8: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
 def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
     clean_key = api_key.strip() if api_key else ""
     if not clean_key:
@@ -859,11 +962,9 @@ def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
         f"Analyze the topic '{topic}' and script excerpt below:\n{raw_script_sample[:1800]}\n\n"
         f"Determine if this video features:\n"
         f"(A) Specific recurring characters (biblical/historical figures, protagonists), OR\n"
-        f"(B) A specific dish, recipe, food item, product, vehicle, or central object (e.g., Brazilian bright-orange blender carrot cake with chocolate topping, a specific gadget, car, or craft).\n"
+        f"(B) A specific dish, recipe, food item, product, vehicle, or central object.\n"
         f"- If NEITHER (e.g., city comparison, town profile, geography, nature documentary with multiple places): output ONLY the word NONE.\n"
-        f"- If YES (A or B): write ONE concise English Visual Lock Sheet (max 42 words) defining the EXACT unchanging visual identity:\n"
-        f"  * For characters: exact hairstyle, hair color, skin tone, age, biological sex, and period-accurate outfit.\n"
-        f"  * For recipes/dishes/products: exact regional appearance, interior/exterior color, and texture so it NEVER mutates into another dish in final scenes.\n"
+        f"- If YES (A or B): write ONE concise English Visual Lock Sheet (max 42 words) defining the EXACT unchanging visual identity.\n"
         f"Output ONLY 'NONE' or the single-line English visual lock description."
     )
     out, err = call_llm_text("Output ONLY 'NONE' or a concise single-line English visual consistency lock.", p_cast, clean_key, temperature=0.1)
@@ -877,7 +978,7 @@ def auto_adapt_dialogue_cast(topic, style_choice, api_key):
         return None
     p = (
         f"Video Topic / Story: '{topic}' | Visual Style: '{style_choice}'.\n"
-        f"Define the 2 main speaking characters for this exact theme and era (use strictly period-accurate ancient/historical clothing if biblical/historical, NEVER modern suits or living rooms unless the theme is modern!).\n"
+        f"Define the 2 main speaking characters for this exact theme and era.\n"
         f"Return STRICTLY 4 lines in this exact format in English:\n"
         f"DNA_A: <fictional character A gender, age, skin tone, exact hair, and period-accurate outfit in 25-35 words>\n"
         f"VOICE_A: <character A voice gender, age, pitch in Hz, and tone in 10-15 words>\n"
@@ -965,7 +1066,7 @@ def generate_seo_and_thumbnail_kit(title, script_text, lang_label, aspect_label,
     )
     return call_llm_text("You are a YouTube & TikTok viral growth strategist.", seo_prompt, api_key, temperature=0.5)
 
-# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.7) =======
+# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.8) =======
 def split_spoken_into_8s_chunks(spoken_text, max_words=18):
     words_total = spoken_text.split()
     if len(words_total) <= max_words + 2:
@@ -1230,10 +1331,10 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         progress_placeholder.empty()
     return scenes
 
-# ================= MOTOR LOCAL FFMPEG.WASM v3.7 (ANTI-ADIANTAMENTO DE AUDIO + ANTI-REPETICAO) =================
+# ================= MOTOR LOCAL FFMPEG.WASM v3.8 =================
 FFMPEG_WASM_HTML_LINES = [
 '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8" />',
-'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.7</title>',
+'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.8</title>',
 '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>',
 '<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" onerror="var s=document.createElement(\'script\');s.src=\'https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js\';document.head.appendChild(s);"></script>',
 '<style>',
@@ -1266,11 +1367,11 @@ FFMPEG_WASM_HTML_LINES = [
 '<div class="card">',
 '  <div class="top-row">',
 '    <div>',
-'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.7 (Sincronia Corrigida + Zero Clones)</strong>',
+'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.8 (Cidades Reais + Sincronia Cravada)</strong>',
 '      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e ajusta o ritmo do video para o audio nao adiantar! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
 '    </div>',
 '    <div style="display:flex;gap:8px;align-items:center;">',
-'      <span class="badge">v3.7 Sync Fix</span>',
+'      <span class="badge">v3.8 Cidades Reais</span>',
 '      <button class="btn-sec" id="open-tab-btn">🖥️ Abrir em Aba Dedicada (+RAM)</button>',
 '    </div>',
 '  </div>',
@@ -1295,11 +1396,11 @@ FFMPEG_WASM_HTML_LINES = [
 '    <div>',
 '      <label class="lbl">🧭 3. Como ordenar e filtrar os clipes?</label>',
 '      <select id="sel-sort">',
-'        <option value="whisper">🗣️ Pareamento IA por Voz v3.7 (1 Clipe Unico por Cena + Zero Clones)</option>',
-'        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome (Para vídeos mudos)</option>',
-'        <option value="alpha">🔢 Ordem Alfabética Pura dos Nomes</option>',
+'        <option value="whisper">🗣️ Pareamento IA por Voz v3.8 (Para clipes falados do Google Flow)</option>',
+'        <option value="alpha">🔢 Ordem Numerada Cena_001, 002... (Para .ZIP de Cidades Reais!)</option>',
+'        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome</option>',
 '      </select>',
-'      <label class="chk-row" style="margin-top:10px;"><input type="checkbox" id="chk-drop-muted" checked /><span>🧹 Descartar clipes mudos e <b>takes duplicados da mesma fala</b></span></label>',
+'      <label class="chk-row" style="margin-top:10px;"><input type="checkbox" id="chk-drop-muted" checked /><span>🧹 Descartar clipes mudos e <b>takes duplicados da mesma fala</b> (ignorado no modo Cidades Reais)</span></label>',
 '      <label class="chk-row"><input type="checkbox" id="chk-pad-missing" checked /><span>🛡️ <b>Trava Anti-Deslizamento (Áudio 2A):</b> Preencher buracos de cenas faltantes e casar duracao visual com o audio!</span></label>',
 '      <label class="chk-row"><input type="checkbox" id="chk-single-file" checked /><span>🎬 Entregar em <b>1 Único Arquivo .MP4 Completo</b></span></label>',
 '    </div>',
@@ -1702,7 +1803,10 @@ FFMPEG_WASM_HTML_LINES = [
 '    }',
 '    if (!clipEntries.length) throw new Error("Nenhum .MP4 valido encontrado!");',
 '    logMsg("✅ " + clipEntries.length + " clipes localizados!");',
-'    const needAudioCheck = (dropMuted && sortMode !== "alpha") || (sortMode === "whisper");',
+'    const isNumberedStockZip = clipEntries.every(c => /^Cena_\\d+\\.mp4$/i.test(c.name));',
+'    const effectiveSort = isNumberedStockZip ? "alpha" : sortMode;',
+'    if (isNumberedStockZip) logMsg("🏙️ Pacote numerado de Cidades Reais detectado (Cena_001..): mantendo ordem cronologica exata!");',
+'    const needAudioCheck = (dropMuted && effectiveSort !== "alpha") || (effectiveSort === "whisper");',
 '    const sampleRateTarget = 12000, slotSeconds = 11, pcm12kPerClip = new Array(clipEntries.length).fill(null);',
 '    if (needAudioCheck) {',
 '      const AudioCtx = window.AudioContext || window.webkitAudioContext, actx = new AudioCtx();',
@@ -1716,7 +1820,7 @@ FFMPEG_WASM_HTML_LINES = [
 '            let sumSq = 0, countRms = 0; const stepRms = Math.max(1, Math.floor(ch0.length / 8000));',
 '            for (let k = 0; k < ch0.length; k += stepRms) { sumSq += ch0[k] * ch0[k]; countRms++; }',
 '            clipEntries[i].isMuted = (Math.sqrt(sumSq / Math.max(1, countRms)) < 0.0045);',
-'            if (!clipEntries[i].isMuted && sortMode === "whisper") {',
+'            if (!clipEntries[i].isMuted && effectiveSort === "whisper") {',
 '              const ratio = abuf.sampleRate / sampleRateTarget, maxSamples = Math.min(Math.floor(ch0.length / ratio), Math.floor(sampleRateTarget * 8.4));',
 '              const down = new Int16Array(maxSamples);',
 '              for (let s = 0; s < maxSamples; s++) { const v = Math.max(-1, Math.min(1, ch0[Math.floor(s * ratio)])); down[s] = v < 0 ? v * 0x8000 : v * 0x7FFF; }',
@@ -1727,7 +1831,7 @@ FFMPEG_WASM_HTML_LINES = [
 '      } finally { try { await actx.close(); } catch (e) {} }',
 '    } else { clipEntries.forEach(c => { c.duration = 8.0; c.isMuted = false; }); }',
 '    let orderedClips = [], discardedCount = 0, missingScenes = [], paddedCount = 0;',
-'    const canUseWhisper = (sortMode === "whisper") && CONFIG.groqKey && CONFIG.groqKey.startsWith("gsk_") && activeScenes.length > 0;',
+'    const canUseWhisper = (effectiveSort === "whisper") && CONFIG.groqKey && CONFIG.groqKey.startsWith("gsk_") && activeScenes.length > 0;',
 '    if (canUseWhisper) {',
 '      const speakableIndices = []; clipEntries.forEach((c, idx) => { if (!c.isMuted && pcm12kPerClip[idx]) speakableIndices.push(idx); });',
 '      const batchSize = 7, totalBatches = Math.ceil(speakableIndices.length / batchSize);',
@@ -1748,13 +1852,13 @@ FFMPEG_WASM_HTML_LINES = [
 '      const matchRes = assignClipsExclusivelyJS(clipEntries, activeScenes, CONFIG.endKeywords, dropMuted, padMissing);',
 '      orderedClips = matchRes.kept; discardedCount = matchRes.discardedCount; missingScenes = matchRes.missingScenes; paddedCount = matchRes.paddedCount;',
 '      if (!orderedClips.length && clipEntries.length) { orderedClips = clipEntries.filter(c => !c.isMuted); if (!orderedClips.length) orderedClips = clipEntries; }',
-'    } else if (sortMode === "chron_flow" || (sortMode === "whisper" && !canUseWhisper)) {',
+'    } else if (effectiveSort === "chron_flow" || (effectiveSort === "whisper" && !canUseWhisper)) {',
 '      orderedClips = clipEntries.filter(c => !dropMuted || !c.isMuted); discardedCount = clipEntries.length - orderedClips.length;',
 '      orderedClips.sort((a, b) => (a.dateMs - b.dateMs) || a.name.localeCompare(b.name, undefined, { numeric: true }));',
 '      orderedClips.forEach((c, idx) => { c.matchedSceneIdx = idx < activeScenes.length ? idx : null; c.transcript = "(Ordem do pacote)"; c.score = 100; });',
 '    } else {',
 '      orderedClips = [...clipEntries].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));',
-'      orderedClips.forEach((c, idx) => { c.matchedSceneIdx = idx < activeScenes.length ? idx : null; c.transcript = "(Ordem alfabetica)"; c.score = 100; });',
+'      orderedClips.forEach((c, idx) => { c.matchedSceneIdx = idx < activeScenes.length ? idx : null; c.transcript = "(Ordem numerada)"; c.score = 100; });',
 '    }',
 '    const totalSelectedMB = orderedClips.reduce((acc, c) => acc + (c.byteLength || c.sizeHint || 0), 0) / 1048576;',
 '    if (paddedCount > 0) logMsg("🛡️ Anti-Deslizamento: " + paddedCount + " cena(s) faltante(s) preenchida(s) sem multiplas repeticoes!");',
@@ -1777,7 +1881,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    setProgress(100, "🎉 Vídeo pronto e sincronizado!");',
 '    document.getElementById("dl-box").style.display = "block";',
 '    const sumMB = partBlobs.reduce((acc, b) => acc + b.blob.size, 0) / 1048576;',
-'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.7 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
+'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.8 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
 '    document.getElementById("dl-missing").innerText = missingScenes.length ? ("⚠️ Cenas não geradas no Flow: Cena(s) " + missingScenes.join(", ") + ".") : "";',
 '    const btnContainer = document.getElementById("dl-buttons-container"); btnContainer.innerHTML = "";',
 '    partBlobs.forEach(pb => {',
@@ -1814,7 +1918,7 @@ def render_ffmpeg_wasm_assembler(raw_script, lang_label, groq_api_key, is_vertic
 is_admin = (st.session_state.get("user_role") == "admin")
 col_hdr1, col_hdr2 = st.columns([5, 1])
 with col_hdr1:
-    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.7 & SEO")
+    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.8 & SEO")
 with col_hdr2:
     st.caption(f"👤 `{st.session_state.get('user_email', '')}`")
     if st.button("🔒 Sair", use_container_width=True):
@@ -1822,12 +1926,11 @@ with col_hdr2:
             del st.session_state[k]
         st.rerun()
 
-with st.expander("▶️ PASSO A PASSO RÁPIDO: Qual Modo escolher (Narrador, Diálogo, Seu Áudio ou Pexels/Pixabay)"):
+with st.expander("▶️ PASSO A PASSO RÁPIDO: Como usar Cidades Reais ou Google Flow"):
     st.markdown(
-        "* **🎙️ Modo 1 (Narrador Fixo):** Ideal para histórias, receitas, produtos, documentários de cidades e curiosidades.\n"
-        "* **🗣️ Modo 2 (Diálogo Entre Personagens):** Para 2 personagens conversando frente a frente com Lip-Sync.\n"
-        "* **🎧 Modo 3 (Seu Próprio Áudio):** Suba seu `.MP3/.WAV` gravado — fatia de 8 em 8s com compensação para o áudio não adiantar!\n"
-        "* **🖼️ Pexels & Pixabay (B-Roll Real):** Gere um `.ZIP` com fotos/vídeos reais de estoque convertidos em clipes de 8s prontos para a Aba 2."
+        "* **🏙️ Imagens Reais das Cidades (Opção A):** Puxa fotos reais da própria cidade falada na Wikimedia Commons (e Pexels/Pixabay se você colar as chaves) e gera o `.ZIP` pronto para a Aba 2.\n"
+        "* **🤖 Prompts para o Google Flow (Opção B):** Gera os prompts em linha única com trava de consistência e anti-clichês.\n"
+        "* **⚡ Montagem Local (Aba 2):** Junta o `.ZIP` com seu áudio (`2A`) e música (`2B`) ajustando o ritmo para o áudio não adiantar."
     )
 
 col_top1, col_top2, col_top3 = st.columns([1.1, 1.1, 1.6])
@@ -1859,7 +1962,7 @@ with col_top3:
             placeholder="Usando sua API_KEY oculta automaticamente"
         )
         active_api_key = override_key.strip() if override_key.strip() else admin_secret_key
-        with st.expander("🖼️ Chaves Opcionais Pexels / Pixabay (Banco de Imagens Reais)"):
+        with st.expander("🖼️ Chaves Opcionais Pexels / Pixabay (Complemento para Cidades Reais)"):
             pexels_key = st.text_input("Pexels API Key:", value=pexels_secret_key, type="password")
             pixabay_key = st.text_input("Pixabay API Key:", value=pixabay_secret_key, type="password")
     else:
@@ -1869,13 +1972,13 @@ with col_top3:
             type="password",
             placeholder="Pegue grátis em console.groq.com/keys"
         ).strip()
-        with st.expander("🖼️ Chaves Opcionais Pexels / Pixabay (Banco de Imagens Reais)"):
+        with st.expander("🖼️ Chaves Opcionais Pexels / Pixabay (Complemento para Cidades Reais)"):
             pexels_key = st.text_input("Sua chave Pexels (Opcional):", value="", type="password")
             pixabay_key = st.text_input("Sua chave Pixabay (Opcional):", value="", type="password")
 
 tab1, tab2, tab3 = st.tabs([
-    "📝 1. Personagens, Roteiro & Prompts",
-    "⚡ 2. Montagem Local FFmpeg.wasm v3.7 (Sync Corrigida)",
+    "📝 1. Personagens, Roteiro & Cidades Reais",
+    "⚡ 2. Montagem Local FFmpeg.wasm v3.8 (Cidades Reais + Sync)",
     "🚀 3. Kit Publicação Viral (Títulos, SEO & Capa)"
 ])
 
@@ -1936,7 +2039,7 @@ with tab1:
                                 st.session_state["saved_script"] = t_script
                                 st.session_state["custom_audio_1to1_lock"] = True
                                 st.session_state["auto_duration_min"] = max(1, math.ceil(dur_s / 60.0))
-                                st.success(f"✅ Áudio transcrito ({dur_s:.1f}s ➔ {n_sc} cenas exatas de 8s)! Agora clique no botão azul lá embaixo.")
+                                st.success(f"✅ Áudio transcrito ({dur_s:.1f}s ➔ {n_sc} cenas exatas de 8s)! Agora clique na Opção A ou Opção B lá embaixo.")
                             finally:
                                 shutil.rmtree(tmp_dir_a, ignore_errors=True)
         with cm2:
@@ -2006,7 +2109,7 @@ with tab1:
     st.markdown("### 🤖 Passo 2: Gerar Roteiro pela IA ou Colar Qualquer Roteiro / Texto Puro")
     col_t1, col_t2, col_t3 = st.columns([3, 1, 1])
     with col_t1:
-        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: Montes Claros vs Governador Valadares / Receita de Bolo de Cenoura")
+        video_title = st.text_input("Título ou Tema Geral do Vídeo (Coloque o nome das cidades!):", placeholder="Ex: Montes Claros vs Governador Valadares / Juiz de Fora MG")
     with col_t2:
         duration_min = st.number_input("Duração (Minutos):", min_value=1, max_value=15, value=st.session_state["auto_duration_min"], step=1)
     with col_t3:
@@ -2046,7 +2149,7 @@ with tab1:
                         st.session_state["saved_script"] = script_out
                         st.rerun()
 
-        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.7)", value=True)
+        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.8)", value=True)
         lock_1to1_mode = st.checkbox(
             "🔒 Trava 1-para-1 de Blocos (Mantém 1 cena de 8s por bloco — Ideal p/ Áudio Próprio)",
             value=("Modo 3" in audio_mode or st.session_state.get("custom_audio_1to1_lock", False))
@@ -2059,7 +2162,38 @@ with tab1:
             height=275
         )
 
-    if st.button("✨ FATIAR EM 8s, TRAVAR CONSISTÊNCIA & GERAR PROMPTS EM LINHA ÚNICA", type="primary", use_container_width=True):
+    st.markdown("---")
+    st.markdown("### 🏙️ Opção A — Puxar Imagens & Vídeos REAIS das Cidades (Wikimedia Commons + Pexels/Pixabay)")
+    st.caption("Busca fotos reais da própria cidade falada na Wikimedia Commons (e Pexels/Pixabay se você colar as chaves) e gera o .ZIP pronto para a Aba 2.")
+    if st.button("🏙️ BUSCAR IMAGENS/VÍDEOS REAIS DAS CIDADES E GERAR .ZIP PARA A ABA 2", key="btn_stock_broll_zip", type="primary", use_container_width=True):
+        cur_script = (script_for_prompts if 'script_for_prompts' in locals() and script_for_prompts.strip() else st.session_state.get("saved_script", "")).strip()
+        if not cur_script:
+            st.warning("Cole ou gere um roteiro na caixa acima primeiro.")
+        else:
+            st.session_state["saved_script"] = cur_script
+            cur_scenes = extract_scenes_for_prompts(cur_script, selected_lang, preserve_1to1_blocks=lock_1to1_mode)
+            cur_title = video_title.strip() if 'video_title' in locals() and video_title else ""
+            with st.spinner("Buscando fotos e vídeos reais das cidades na Wikimedia Commons + Pexels/Pixabay e animando em 8s..."):
+                z_bytes, n_ok, n_city = render_stock_broll_zip(
+                    cur_scenes, cur_title, active_api_key, pexels_key, pixabay_key, is_vertical, get_ffmpeg()
+                )
+                st.session_state["stock_broll_zip_bytes"] = z_bytes
+                st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes prontos no .ZIP ({n_city} cenas com mídias reais diretas da cidade na Wikimedia Commons + complemento limpo)!"
+
+    if st.session_state.get("stock_broll_zip_bytes"):
+        st.success(st.session_state.get("stock_broll_summary", ""))
+        st.download_button(
+            "💾 BAIXAR .ZIP COM IMAGENS REAIS DAS CIDADES (.ZIP)",
+            data=st.session_state["stock_broll_zip_bytes"],
+            file_name="Cidades_Reais_Montagem.zip",
+            mime="application/zip",
+            key="dl_stock_broll_zip",
+            use_container_width=True
+        )
+
+    st.markdown("---")
+    st.markdown("### 🤖 Opção B — Gerar Prompts em Linha Única para o Google Flow (Veo 3)")
+    if st.button("✨ FATIAR EM 8s, TRAVAR CONSISTÊNCIA & GERAR PROMPTS PARA O GOOGLE FLOW", use_container_width=True):
         if not script_for_prompts.strip():
             st.warning("Gere ou cole um roteiro/texto primeiro.")
         else:
@@ -2113,7 +2247,7 @@ with tab1:
             is_broll_doc = ("Modo 2" not in audio_mode and "Realista" in style_choice)
 
             est_mins = round((len(scenes) * 8) / 60.0, 1)
-            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — Sync & Anti-Clichês v3.7 Ativo!")
+            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — v3.8 Ativo!")
             all_prompts_text = []
 
             for idx, sc in enumerate(scenes, 1):
@@ -2171,39 +2305,8 @@ with tab1:
             with st.expander("📋 Ou copie todos os prompts de uma vez para colar na Extensão VIP v2.0"):
                 st.code(full_txt_joined, language="text")
 
-    st.markdown("---")
-    st.markdown("### 🌐 Gerar Pacote .ZIP com Imagens/Vídeos Reais (Pexels & Pixabay)")
-    st.caption("Busca mídias reais nas APIs gratuitas do Pexels/Pixabay e gera um .ZIP de clipes de 8s para você subir direto na Aba 2.")
-    if st.button("📥 BUSCAR MÍDIAS REAIS (PEXELS / PIXABAY) E GERAR .ZIP PARA A ABA 2", key="btn_stock_broll_zip", use_container_width=True):
-        cur_script = (script_for_prompts if 'script_for_prompts' in locals() and script_for_prompts.strip() else st.session_state.get("saved_script", "")).strip()
-        if not cur_script:
-            st.warning("Cole ou gere um roteiro na caixa acima primeiro.")
-        elif not (pexels_key or pixabay_key):
-            st.warning("Informe pelo menos uma chave de API do Pexels ou do Pixabay no topo direito.")
-        else:
-            st.session_state["saved_script"] = cur_script
-            cur_scenes = extract_scenes_for_prompts(cur_script, selected_lang, preserve_1to1_blocks=lock_1to1_mode)
-            cur_title = video_title.strip() if 'video_title' in locals() and video_title else ""
-            with st.spinner("Baixando mídias reais do Pexels/Pixabay e convertendo clipes de 8s..."):
-                z_bytes, n_ok = render_stock_broll_zip(
-                    cur_scenes, cur_title, active_api_key, pexels_key, pixabay_key, is_vertical, get_ffmpeg()
-                )
-                st.session_state["stock_broll_zip_bytes"] = z_bytes
-                st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes de estoque reais prontos no .ZIP!"
-
-    if st.session_state.get("stock_broll_zip_bytes"):
-        st.success(st.session_state.get("stock_broll_summary", ""))
-        st.download_button(
-            "💾 BAIXAR .ZIP DE MÍDIAS REAIS (PEXELS / PIXABAY)",
-            data=st.session_state["stock_broll_zip_bytes"],
-            file_name="Midias_Reais_Pexels_Pixabay.zip",
-            mime="application/zip",
-            key="dl_stock_broll_zip",
-            use_container_width=True
-        )
-
 with tab2:
-    st.subheader(f"Montagem Local FFmpeg.wasm v3.7 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
+    st.subheader(f"Montagem Local FFmpeg.wasm v3.8 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
     is_1to1_active = bool(st.session_state.get("custom_audio_1to1_lock", False))
     render_ffmpeg_wasm_assembler(st.session_state.get("saved_script", ""), selected_lang, active_api_key, is_vertical, preserve_1to1=is_1to1_active)
 
@@ -2239,4 +2342,4 @@ with tab3:
             file_name="Kit_Publicacao_SEO_Thumbnail.txt",
             use_container_width=True
         )
-# FIM DO ARQUIVO SAAS ULTIMATE v3.7 COMPLETO
+# FIM DO ARQUIVO SAAS ULTIMATE v3.8 COMPLETO
