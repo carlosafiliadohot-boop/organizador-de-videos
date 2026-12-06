@@ -649,17 +649,29 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
         shutil.rmtree(work_dir, ignore_errors=True)
     return "\n\n".join(blocks), dur, num_chunks
 
-# ======= INTEGRAÇÃO COM BANCOS REAIS GRATUITOS: PEXELS + PIXABAY (v3.7) =======
+# ======= INTEGRAÇÃO COM BANCOS REAIS GRATUITOS: PEXELS + PIXABAY (v3.7 FILTRADO) =======
+STOCK_BLOCK_WORDS = (
+    "green screen", "chroma", "subscribe", "vote", "ballot", "sign", "text",
+    "billboard", "shopping", "blimp", "airship", "cargo ship", "container ship",
+    "snow", "snowy", "blizzard", "beach", "bikini", "black and white", "monochrome",
+    "udders", "cow udder", "cartoon", "animation", "3d render", "logo", "banner"
+)
+
+def _is_clean_stock_hit(label_text, video_url=""):
+    hay = f"{label_text} {video_url}".lower()
+    return not any(bad in hay for bad in STOCK_BLOCK_WORDS)
+
 def generate_stock_search_queries(scenes, topic_hint, api_key):
     clean_key = api_key.strip() if api_key else ""
     queries = []
-    fallback_q = re.sub(r'[^a-zA-Z0-9\s]', ' ', topic_hint or "brazilian town landscape").strip() or "brazilian town landscape"
+    base_topic = re.sub(r'[^a-zA-Z0-9\s]', ' ', topic_hint or "brazilian city landscape").strip()
+    fallback_q = f"{base_topic} aerial landscape".strip() if base_topic else "brazilian city aerial landscape"
 
     if not clean_key:
         for sc in scenes:
-            vis = sc.get("visual", "")
-            clean_v = re.sub(r'[^a-zA-Z\s]', ' ', vis).strip()
-            words = [w for w in clean_v.split() if len(w) >= 3][:4]
+            vis = re.sub(r'[^a-zA-Z\s]', ' ', sc.get("visual", "")).strip()
+            ignore = {"video", "footage", "shot", "view", "scene", "cinematic", "4k", "zero", "text", "no", "with", "the", "and", "from"}
+            words = [w for w in vis.split() if len(w) >= 3 and w.lower() not in ignore][:4]
             queries.append(" ".join(words) if words else fallback_q)
         return queries
 
@@ -669,18 +681,19 @@ def generate_stock_search_queries(scenes, topic_hint, api_key):
         batch = scenes[start:start + batch_size]
         lines = [f"{start + i + 1}|Visual: {sc.get('visual', '')} | Speech: {sc.get('spoken', '')}" for i, sc in enumerate(batch)]
         user_p = (
-            f"Topic: '{topic_hint or 'Documentary'}'\n"
-            f"For each item below, output a short 3-to-5 word stock media search query in ENGLISH for Pexels/Pixabay "
-            f"(real photography/footage keywords, NO camera jargon like '4k cinema b-roll' or 'zero text').\n"
-            f"Format strictly as: NUMBER|short english search query\n\nITEMS:\n" + "\n".join(lines)
+            f"Topic: '{topic_hint or 'Brazilian documentary'}'\n"
+            f"For each item below, write a clean 3-to-4 word ENGLISH stock search query for Pexels/Pixabay "
+            f"showing real physical places, landscapes, roads, agriculture, or urban architecture in Brazil. "
+            f"NEVER use words like: vote, subscribe, green screen, sign, text, snow, beach, ship, blimp, office.\n"
+            f"Format strictly as: NUMBER|clean english query\n\nITEMS:\n" + "\n".join(lines)
         )
-        out_txt, err = call_llm_text("Output ONLY 'NUMBER|3-5 word stock search query' lines.", user_p, clean_key, temperature=0.2)
+        out_txt, err = call_llm_text("Output ONLY 'NUMBER|clean english query' lines.", user_p, clean_key, temperature=0.2)
         if not err and out_txt:
             for ln in out_txt.splitlines():
                 m = re.match(r'^\s*(\d+)\s*\|\s*(.+)$', ln.strip())
                 if m:
                     q_clean = re.sub(r'[^a-zA-Z0-9\s]', ' ', m.group(2)).strip()
-                    q_words = q_clean.split()[:5]
+                    q_words = [w for w in q_clean.split() if w.lower() not in {"vote", "subscribe", "sign", "text", "snow", "beach", "ship", "blimp"}][:4]
                     if q_words:
                         all_map[int(m.group(1))] = " ".join(q_words)
 
@@ -697,13 +710,16 @@ def search_pexels_media(query, pexels_key, is_vertical=False):
         rv = requests.get(
             "https://api.pexels.com/videos/search",
             headers=headers,
-            params={"query": query, "per_page": 5, "orientation": orient},
+            params={"query": query, "per_page": 8, "orientation": orient},
             timeout=12
         )
         if rv.status_code == 200:
             for vid in rv.json().get("videos", []):
+                page_url = vid.get("url", "")
+                if not _is_clean_stock_hit(page_url):
+                    continue
                 files = vid.get("video_files", [])
-                mp4s = [vf for vf in files if vf.get("file_type") == "video/mp4" and vf.get("link")]
+                mp4s = [vf for vf in files if vf.get("file_type") == "video/mp4" and vf.get("link") and _is_clean_stock_hit(page_url, vf.get("link", ""))]
                 mp4s.sort(key=lambda x: abs((x.get("width") or 1280) - (720 if is_vertical else 1280)))
                 if mp4s:
                     return ("video", mp4s[0]["link"])
@@ -713,11 +729,14 @@ def search_pexels_media(query, pexels_key, is_vertical=False):
         rp = requests.get(
             "https://api.pexels.com/v1/search",
             headers=headers,
-            params={"query": query, "per_page": 5, "orientation": orient},
+            params={"query": query, "per_page": 8, "orientation": orient},
             timeout=12
         )
         if rp.status_code == 200:
             for ph in rp.json().get("photos", []):
+                alt_txt = f"{ph.get('alt', '')} {ph.get('url', '')}"
+                if not _is_clean_stock_hit(alt_txt):
+                    continue
                 src = ph.get("src", {})
                 url = src.get("large2x") or src.get("large") or src.get("original")
                 if url:
@@ -733,26 +752,32 @@ def search_pixabay_media(query, pixabay_key, is_vertical=False):
     try:
         rv = requests.get(
             "https://pixabay.com/api/videos/",
-            params={"key": key_c, "q": query, "per_page": 5, "safesearch": "true"},
+            params={"key": key_c, "q": query, "per_page": 8, "safesearch": "true"},
             timeout=12
         )
         if rv.status_code == 200:
             for hit in rv.json().get("hits", []):
+                tags_txt = f"{hit.get('tags', '')} {hit.get('pageURL', '')}"
+                if not _is_clean_stock_hit(tags_txt):
+                    continue
                 vids = hit.get("videos", {})
                 for k_sz in ("medium", "large", "small", "tiny"):
                     u = vids.get(k_sz, {}).get("url")
-                    if u:
+                    if u and _is_clean_stock_hit(tags_txt, u):
                         return ("video", u)
     except Exception:
         pass
     try:
         rp = requests.get(
             "https://pixabay.com/api/",
-            params={"key": key_c, "q": query, "per_page": 5, "image_type": "photo", "safesearch": "true"},
+            params={"key": key_c, "q": query, "per_page": 8, "image_type": "photo", "safesearch": "true"},
             timeout=12
         )
         if rp.status_code == 200:
             for hit in rp.json().get("hits", []):
+                tags_txt = f"{hit.get('tags', '')} {hit.get('pageURL', '')}"
+                if not _is_clean_stock_hit(tags_txt):
+                    continue
                 u = hit.get("largeImageURL") or hit.get("webformatURL")
                 if u:
                     return ("photo", u)
@@ -1981,7 +2006,7 @@ with tab1:
     st.markdown("### 🤖 Passo 2: Gerar Roteiro pela IA ou Colar Qualquer Roteiro / Texto Puro")
     col_t1, col_t2, col_t3 = st.columns([3, 1, 1])
     with col_t1:
-        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: Juruaia MG Capital da Lingerie / Receita de Bolo de Cenoura / Davi e Golias")
+        video_title = st.text_input("Título ou Tema Geral do Vídeo:", placeholder="Ex: Montes Claros vs Governador Valadares / Receita de Bolo de Cenoura")
     with col_t2:
         duration_min = st.number_input("Duração (Minutos):", min_value=1, max_value=15, value=st.session_state["auto_duration_min"], step=1)
     with col_t3:
