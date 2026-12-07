@@ -650,13 +650,15 @@ def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api
         shutil.rmtree(work_dir, ignore_errors=True)
     return "\n\n".join(blocks), dur, num_chunks
 
-# ======= INTEGRAÇÃO COM CIDADES REAIS (WIKIMEDIA COMMONS + PEXELS + PIXABAY v3.8) =======
+# ======= INTEGRAÇÃO COM CIDADES REAIS (WIKIMEDIA COMMONS + PEXELS + PIXABAY v3.9) =======
 STOCK_BLOCK_WORDS = (
     "green screen", "chroma", "subscribe", "vote", "ballot", "sign", "text",
     "billboard", "shopping", "blimp", "airship", "cargo ship", "container ship",
     "snow", "snowy", "blizzard", "beach", "bikini", "black and white", "monochrome",
     "udders", "cow udder", "cartoon", "animation", "3d render", "logo", "banner",
-    "coat of arms", "flag of", "map of", "diagram", "logo"
+    "coat of arms", "flag of", "map of", "diagram",
+    "coca-cola", "coca cola", "cinemais", "cinema", "theater", "theatre", "mall",
+    "2014", "2015", "2016", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026"
 )
 
 COMMON_CITY_CANDIDATES = [
@@ -683,7 +685,7 @@ def _detect_cities_in_text(text, topic_hint=""):
 def search_wikimedia_city_media(query_text, used_urls=None):
     if used_urls is None:
         used_urls = set()
-    headers = {"User-Agent": "EstudioProVideoBot/3.8 (contact@estudiopro.app)"}
+    headers = {"User-Agent": "EstudioProVideoBot/3.9 (contact@estudiopro.app)"}
     try:
         r = requests.get(
             "https://commons.wikimedia.org/w/api.php",
@@ -717,7 +719,7 @@ def search_wikimedia_city_media(query_text, used_urls=None):
                 w = info.get("width") or 0
                 h = info.get("height") or 0
                 url = info.get("thumburl") or info.get("url") or ""
-                if not url or url in used_urls or w < 600 or h < 350:
+                if not url or url in used_urls or w < 640 or h < 360:
                     continue
                 if not _is_clean_stock_hit(title_p, url):
                     continue
@@ -759,7 +761,7 @@ def generate_stock_search_queries(scenes, topic_hint, api_key):
             f"Overall Topic: '{topic_hint or 'Brazilian cities'}'\n"
             f"For each numbered item below, output a real-world search query (3 to 5 words) combining the actual city name from CityHint "
             f"(e.g. 'Montes Claros Minas Gerais', 'Governador Valadares rio doce') with real places/landmarks/streets/parks/hills. "
-            f"NEVER output generic stock clichés like 'vote', 'subscribe', 'green screen', 'snow', 'beach', 'blimp', 'ship', 'sign'.\n"
+            f"NEVER output generic stock clichés like 'vote', 'subscribe', 'green screen', 'snow', 'beach', 'blimp', 'ship', 'sign', 'cinema', 'mall'.\n"
             f"Format strictly as: NUMBER|city place search query\n\nITEMS:\n" + "\n".join(lines)
         )
         out_txt, err = call_llm_text("Output ONLY 'NUMBER|city place search query' lines using real Brazilian city names.", user_p, clean_key, temperature=0.2)
@@ -872,6 +874,8 @@ def search_pixabay_media(query, pixabay_key, is_vertical=False, used_urls=None):
 def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixabay_key, is_vertical, ffmpeg_exe):
     queries = generate_stock_search_queries(scenes, topic_hint, active_api_key)
     out_w, out_h = (720, 1280) if is_vertical else (1280, 720)
+    clip_dur = 6.5
+    frames_n = int(clip_dur * 30)
     work_dir = tempfile.mkdtemp()
     zip_buf = io.BytesIO()
     built_count = 0
@@ -884,7 +888,6 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                 media_item = None
                 sc_cities = _detect_cities_in_text(scenes[idx].get("spoken", ""), topic_hint)
 
-                # 1) Prioriza fotos reais da cidade na Wikimedia Commons
                 if sc_cities:
                     media_item = search_wikimedia_city_media(f"{sc_cities[0]} Minas Gerais", used_urls=used_urls)
                     if not media_item:
@@ -892,17 +895,14 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                     if media_item:
                         city_real_count += 1
 
-                # 2) Busca na query específica do Pexels/Pixabay
                 if not media_item and pexels_key:
                     media_item = search_pexels_media(q_str, pexels_key, is_vertical=is_vertical, used_urls=used_urls)
                 if not media_item and pixabay_key:
                     media_item = search_pixabay_media(q_str, pixabay_key, is_vertical=is_vertical, used_urls=used_urls)
 
-                # 3) Fallback na Wikimedia Commons com o termo ou tema geral
                 if not media_item:
                     media_item = search_wikimedia_city_media(q_str, used_urls=used_urls) or search_wikimedia_city_media("Minas Gerais cidade", used_urls=used_urls)
 
-                # 4) Último recurso limpo no Pexels
                 if not media_item and pexels_key:
                     media_item = search_pexels_media("brazil green hills road", pexels_key, is_vertical=is_vertical, used_urls=used_urls)
 
@@ -913,7 +913,7 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                     m_type, m_url = media_item
                     raw_path = os.path.join(work_dir, f"raw_{idx}{'.mp4' if m_type == 'video' else '.jpg'}")
                     try:
-                        r_dl = requests.get(m_url, headers={"User-Agent": "EstudioProVideoBot/3.8"}, timeout=22)
+                        r_dl = requests.get(m_url, headers={"User-Agent": "EstudioProVideoBot/3.9"}, timeout=22)
                         if r_dl.status_code == 200 and len(r_dl.content) > 1500:
                             with open(raw_path, "wb") as f_raw:
                                 f_raw.write(r_dl.content)
@@ -921,14 +921,24 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                             if m_type == "video":
                                 vf_str = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps=30"
                                 cmd = [
-                                    ffmpeg_exe, "-y", "-stream_loop", "-1", "-i", raw_path, "-t", "8.0",
+                                    ffmpeg_exe, "-y", "-stream_loop", "-1", "-i", raw_path, "-t", str(clip_dur),
                                     "-vf", vf_str, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
                                     "-an", "-movflags", "+faststart", out_clip
                                 ]
                             else:
-                                vf_str = f"scale={int(out_w*1.12)}:{int(out_h*1.12)},zoompan=z='min(zoom+0.0008,1.10)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=240:s={out_w}x{out_h}:fps=30"
+                                # Movimento Ken Burns mais dinâmico (zoom + deslocamento lateral alternado) para evitar aspecto estático
+                                if idx % 2 == 0:
+                                    x_expr = f"(iw-iw/zoom)*(on/{max(1, frames_n)})"
+                                    y_expr = "ih/2-(ih/zoom/2)"
+                                else:
+                                    x_expr = f"(iw-iw/zoom)*(1-(on/{max(1, frames_n)}))"
+                                    y_expr = "ih/2-(ih/zoom/2)"
+                                vf_str = (
+                                    f"scale={int(out_w*1.24)}:{int(out_h*1.24)},"
+                                    f"zoompan=z='min(zoom+0.0012,1.18)':x='{x_expr}':y='{y_expr}':d={frames_n}:s={out_w}x{out_h}:fps=30"
+                                )
                                 cmd = [
-                                    ffmpeg_exe, "-y", "-loop", "1", "-i", raw_path, "-t", "8.0",
+                                    ffmpeg_exe, "-y", "-loop", "1", "-i", raw_path, "-t", str(clip_dur),
                                     "-vf", vf_str, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
                                     "-an", "-movflags", "+faststart", out_clip
                                 ]
@@ -938,7 +948,7 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
                         ok_clip = False
 
                 if not ok_clip:
-                    vf_solid = f"color=c=#1e293b:s={out_w}x{out_h}:d=8:r=30"
+                    vf_solid = f"color=c=#1e293b:s={out_w}x{out_h}:d={clip_dur}:r=30"
                     subprocess.run(
                         [ffmpeg_exe, "-y", "-f", "lavfi", "-i", vf_solid, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", out_clip],
                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25
@@ -953,7 +963,7 @@ def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixab
 
     return zip_buf.getvalue(), built_count, city_real_count
 
-# ======= TRAVA UNIVERSAL v3.8: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
+# ======= TRAVA UNIVERSAL v3.9: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
 def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
     clean_key = api_key.strip() if api_key else ""
     if not clean_key:
@@ -1066,7 +1076,7 @@ def generate_seo_and_thumbnail_kit(title, script_text, lang_label, aspect_label,
     )
     return call_llm_text("You are a YouTube & TikTok viral growth strategist.", seo_prompt, api_key, temperature=0.5)
 
-# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.8) =======
+# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v3.9) =======
 def split_spoken_into_8s_chunks(spoken_text, max_words=18):
     words_total = spoken_text.split()
     if len(words_total) <= max_words + 2:
@@ -1331,10 +1341,10 @@ def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, 
         progress_placeholder.empty()
     return scenes
 
-# ================= MOTOR LOCAL FFMPEG.WASM v3.8 =================
+# ================= MOTOR LOCAL FFMPEG.WASM v3.9 =================
 FFMPEG_WASM_HTML_LINES = [
 '<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8" />',
-'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.8</title>',
+'<title>Estudio Pro — Montador Local FFmpeg.wasm v3.9</title>',
 '<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>',
 '<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" onerror="var s=document.createElement(\'script\');s.src=\'https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js\';document.head.appendChild(s);"></script>',
 '<style>',
@@ -1367,11 +1377,11 @@ FFMPEG_WASM_HTML_LINES = [
 '<div class="card">',
 '  <div class="top-row">',
 '    <div>',
-'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.8 (Cidades Reais + Sincronia Cravada)</strong>',
+'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v3.9 (Cidades Reais + Ken Burns Dinamico)</strong>',
 '      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem upload e ajusta o ritmo do video para o audio nao adiantar! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
 '    </div>',
 '    <div style="display:flex;gap:8px;align-items:center;">',
-'      <span class="badge">v3.8 Cidades Reais</span>',
+'      <span class="badge">v3.9 Dinamico</span>',
 '      <button class="btn-sec" id="open-tab-btn">🖥️ Abrir em Aba Dedicada (+RAM)</button>',
 '    </div>',
 '  </div>',
@@ -1396,7 +1406,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    <div>',
 '      <label class="lbl">🧭 3. Como ordenar e filtrar os clipes?</label>',
 '      <select id="sel-sort">',
-'        <option value="whisper">🗣️ Pareamento IA por Voz v3.8 (Para clipes falados do Google Flow)</option>',
+'        <option value="whisper">🗣️ Pareamento IA por Voz v3.9 (Para clipes falados do Google Flow)</option>',
 '        <option value="alpha">🔢 Ordem Numerada Cena_001, 002... (Para .ZIP de Cidades Reais!)</option>',
 '        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome</option>',
 '      </select>',
@@ -1567,7 +1577,7 @@ FFMPEG_WASM_HTML_LINES = [
 'function buildSrt(orderedItems, scenes) {',
 '  let curr = 0.0, idx = 1; const blocks = [];',
 '  for (let i = 0; i < orderedItems.length; i++) {',
-'    const it = orderedItems[i], dur = it.duration > 0.5 ? it.duration : 8.0;',
+'    const it = orderedItems[i], dur = it.duration > 0.5 ? it.duration : 6.5;',
 '    let txt = (it.matchedSceneIdx !== null && scenes[it.matchedSceneIdx]) ? scenes[it.matchedSceneIdx].spoken : "";',
 '    if (!txt && it.transcript && !it.transcript.startsWith("(")) txt = it.transcript;',
 '    if (txt) {',
@@ -1658,11 +1668,11 @@ FFMPEG_WASM_HTML_LINES = [
 '      } else if (extraPtr < unusedUniqueExtras.length) {',
 '        const exClip = unusedUniqueExtras[extraPtr++];',
 '        paddedCount++;',
-'        kept.push({ name: "Extra_Unico_Cena_" + (i + 1) + "_" + exClip.name, duration: exClip.duration || 8.0, byteLength: exClip.byteLength || 0, sizeHint: exClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Clipe inedito do pacote usado na lacuna)", getUint8: exClip.getUint8 });',
+'        kept.push({ name: "Extra_Unico_Cena_" + (i + 1) + "_" + exClip.name, duration: exClip.duration || 6.5, byteLength: exClip.byteLength || 0, sizeHint: exClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Clipe inedito do pacote usado na lacuna)", getUint8: exClip.getUint8 });',
 '      } else if (reusePtr < singleReusePool.length) {',
 '        const fallbackClip = singleReusePool[reusePtr++];',
 '        paddedCount++;',
-'        kept.push({ name: "Preenchimento_Unico_Cena_" + (i + 1) + ".mp4", duration: fallbackClip.duration || 8.0, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento de sincronia - max 1 reuso)", getUint8: fallbackClip.getUint8 });',
+'        kept.push({ name: "Preenchimento_Unico_Cena_" + (i + 1) + ".mp4", duration: fallbackClip.duration || 6.5, byteLength: fallbackClip.byteLength || 0, sizeHint: fallbackClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Preenchimento de sincronia - max 1 reuso)", getUint8: fallbackClip.getUint8 });',
 '      }',
 '    }',
 '  } else {',
@@ -1726,7 +1736,7 @@ FFMPEG_WASM_HTML_LINES = [
 '  } finally { safeCloseFFmpeg(ffMux); }',
 '  if (voiceFile) {',
 '    setProgress(progStart + progSpan * 0.90, "🎙️ " + labelPrefix + "Sincronizando duracao e locucao principal..."); await yieldUI();',
-'    const estVideoSec = clipsSlice.reduce((acc, c) => acc + (c.duration || 8.0), 0);',
+'    const estVideoSec = clipsSlice.reduce((acc, c) => acc + (c.duration || 6.5), 0);',
 '    let audioSec = estVideoSec;',
 '    try {',
 '      const AudioCtx = window.AudioContext || window.webkitAudioContext, actxA = new AudioCtx();',
@@ -1805,7 +1815,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    logMsg("✅ " + clipEntries.length + " clipes localizados!");',
 '    const isNumberedStockZip = clipEntries.every(c => /^Cena_\\d+\\.mp4$/i.test(c.name));',
 '    const effectiveSort = isNumberedStockZip ? "alpha" : sortMode;',
-'    if (isNumberedStockZip) logMsg("🏙️ Pacote numerado de Cidades Reais detectado (Cena_001..): mantendo ordem cronologica exata!");',
+'    if (isNumberedStockZip) logMsg("🏙️ Pacote numerado de Cidades Reais detectado (Cena_001..): mantendo ordem cronologica e ritmo dinamico!");',
 '    const needAudioCheck = (dropMuted && effectiveSort !== "alpha") || (effectiveSort === "whisper");',
 '    const sampleRateTarget = 12000, slotSeconds = 11, pcm12kPerClip = new Array(clipEntries.length).fill(null);',
 '    if (needAudioCheck) {',
@@ -1816,7 +1826,7 @@ FFMPEG_WASM_HTML_LINES = [
 '          const bytes = await clipEntries[i].getUint8(); clipEntries[i].byteLength = bytes.byteLength;',
 '          try {',
 '            const abuf = await actx.decodeAudioData(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));',
-'            clipEntries[i].duration = abuf.duration || 8.0; const ch0 = abuf.getChannelData(0);',
+'            clipEntries[i].duration = abuf.duration || 6.5; const ch0 = abuf.getChannelData(0);',
 '            let sumSq = 0, countRms = 0; const stepRms = Math.max(1, Math.floor(ch0.length / 8000));',
 '            for (let k = 0; k < ch0.length; k += stepRms) { sumSq += ch0[k] * ch0[k]; countRms++; }',
 '            clipEntries[i].isMuted = (Math.sqrt(sumSq / Math.max(1, countRms)) < 0.0045);',
@@ -1826,10 +1836,10 @@ FFMPEG_WASM_HTML_LINES = [
 '              for (let s = 0; s < maxSamples; s++) { const v = Math.max(-1, Math.min(1, ch0[Math.floor(s * ratio)])); down[s] = v < 0 ? v * 0x8000 : v * 0x7FFF; }',
 '              pcm12kPerClip[i] = down;',
 '            }',
-'          } catch (decErr) { clipEntries[i].duration = 8.0; clipEntries[i].isMuted = true; }',
+'          } catch (decErr) { clipEntries[i].duration = 6.5; clipEntries[i].isMuted = true; }',
 '        }',
 '      } finally { try { await actx.close(); } catch (e) {} }',
-'    } else { clipEntries.forEach(c => { c.duration = 8.0; c.isMuted = false; }); }',
+'    } else { clipEntries.forEach(c => { c.duration = isNumberedStockZip ? 6.5 : 8.0; c.isMuted = false; }); }',
 '    let orderedClips = [], discardedCount = 0, missingScenes = [], paddedCount = 0;',
 '    const canUseWhisper = (effectiveSort === "whisper") && CONFIG.groqKey && CONFIG.groqKey.startsWith("gsk_") && activeScenes.length > 0;',
 '    if (canUseWhisper) {',
@@ -1881,7 +1891,7 @@ FFMPEG_WASM_HTML_LINES = [
 '    setProgress(100, "🎉 Vídeo pronto e sincronizado!");',
 '    document.getElementById("dl-box").style.display = "block";',
 '    const sumMB = partBlobs.reduce((acc, b) => acc + b.blob.size, 0) / 1048576;',
-'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.8 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
+'    document.getElementById("dl-summary").innerText = "✅ MONTAGEM v3.9 CONCLUÍDA! " + orderedClips.length + " blocos (" + sumMB.toFixed(1) + " MB)" + (paddedCount > 0 ? " | 🛡️ " + paddedCount + " buraco(s) sincronizado(s)" : "");',
 '    document.getElementById("dl-missing").innerText = missingScenes.length ? ("⚠️ Cenas não geradas no Flow: Cena(s) " + missingScenes.join(", ") + ".") : "";',
 '    const btnContainer = document.getElementById("dl-buttons-container"); btnContainer.innerHTML = "";',
 '    partBlobs.forEach(pb => {',
@@ -1918,7 +1928,7 @@ def render_ffmpeg_wasm_assembler(raw_script, lang_label, groq_api_key, is_vertic
 is_admin = (st.session_state.get("user_role") == "admin")
 col_hdr1, col_hdr2 = st.columns([5, 1])
 with col_hdr1:
-    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.8 & SEO")
+    st.title("🎬 Estúdio Pro Ultimate — Vídeos 16:9 & 9:16, FFmpeg.wasm v3.9 & SEO")
 with col_hdr2:
     st.caption(f"👤 `{st.session_state.get('user_email', '')}`")
     if st.button("🔒 Sair", use_container_width=True):
@@ -1928,7 +1938,7 @@ with col_hdr2:
 
 with st.expander("▶️ PASSO A PASSO RÁPIDO: Como usar Cidades Reais ou Google Flow"):
     st.markdown(
-        "* **🏙️ Imagens Reais das Cidades (Opção A):** Puxa fotos reais da própria cidade falada na Wikimedia Commons (e Pexels/Pixabay se você colar as chaves) e gera o `.ZIP` pronto para a Aba 2.\n"
+        "* **🏙️ Imagens Reais das Cidades (Opção A):** Puxa fotos reais da própria cidade falada na Wikimedia Commons (e Pexels/Pixabay se você colar as chaves) com filtro anti-marcas/datas e movimento *Ken Burns* dinâmico.\n"
         "* **🤖 Prompts para o Google Flow (Opção B):** Gera os prompts em linha única com trava de consistência e anti-clichês.\n"
         "* **⚡ Montagem Local (Aba 2):** Junta o `.ZIP` com seu áudio (`2A`) e música (`2B`) ajustando o ritmo para o áudio não adiantar."
     )
@@ -1978,7 +1988,7 @@ with col_top3:
 
 tab1, tab2, tab3 = st.tabs([
     "📝 1. Personagens, Roteiro & Cidades Reais",
-    "⚡ 2. Montagem Local FFmpeg.wasm v3.8 (Cidades Reais + Sync)",
+    "⚡ 2. Montagem Local FFmpeg.wasm v3.9 (Cidades Reais + Sync)",
     "🚀 3. Kit Publicação Viral (Títulos, SEO & Capa)"
 ])
 
@@ -2149,7 +2159,7 @@ with tab1:
                         st.session_state["saved_script"] = script_out
                         st.rerun()
 
-        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.8)", value=True)
+        auto_director_enabled = st.checkbox("🎬 Diretor Visual B-Roll Puro + Anti-Clichês/Placas (v3.9)", value=True)
         lock_1to1_mode = st.checkbox(
             "🔒 Trava 1-para-1 de Blocos (Mantém 1 cena de 8s por bloco — Ideal p/ Áudio Próprio)",
             value=("Modo 3" in audio_mode or st.session_state.get("custom_audio_1to1_lock", False))
@@ -2164,7 +2174,7 @@ with tab1:
 
     st.markdown("---")
     st.markdown("### 🏙️ Opção A — Puxar Imagens & Vídeos REAIS das Cidades (Wikimedia Commons + Pexels/Pixabay)")
-    st.caption("Busca fotos reais da própria cidade falada na Wikimedia Commons (e Pexels/Pixabay se você colar as chaves) e gera o .ZIP pronto para a Aba 2.")
+    st.caption("Busca fotos reais da própria cidade falada na Wikimedia Commons (e Pexels/Pixabay se você colar as chaves), filtrando marcas/datas e aplicando movimento Ken Burns dinâmico.")
     if st.button("🏙️ BUSCAR IMAGENS/VÍDEOS REAIS DAS CIDADES E GERAR .ZIP PARA A ABA 2", key="btn_stock_broll_zip", type="primary", use_container_width=True):
         cur_script = (script_for_prompts if 'script_for_prompts' in locals() and script_for_prompts.strip() else st.session_state.get("saved_script", "")).strip()
         if not cur_script:
@@ -2173,12 +2183,12 @@ with tab1:
             st.session_state["saved_script"] = cur_script
             cur_scenes = extract_scenes_for_prompts(cur_script, selected_lang, preserve_1to1_blocks=lock_1to1_mode)
             cur_title = video_title.strip() if 'video_title' in locals() and video_title else ""
-            with st.spinner("Buscando fotos e vídeos reais das cidades na Wikimedia Commons + Pexels/Pixabay e animando em 8s..."):
+            with st.spinner("Buscando fotos e vídeos reais das cidades e gerando clipes dinâmicos..."):
                 z_bytes, n_ok, n_city = render_stock_broll_zip(
                     cur_scenes, cur_title, active_api_key, pexels_key, pixabay_key, is_vertical, get_ffmpeg()
                 )
                 st.session_state["stock_broll_zip_bytes"] = z_bytes
-                st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes prontos no .ZIP ({n_city} cenas com mídias reais diretas da cidade na Wikimedia Commons + complemento limpo)!"
+                st.session_state["stock_broll_summary"] = f"✅ {n_ok} clipes dinâmicos prontos no .ZIP ({n_city} cenas com mídias reais diretas da cidade na Wikimedia Commons)!"
 
     if st.session_state.get("stock_broll_zip_bytes"):
         st.success(st.session_state.get("stock_broll_summary", ""))
@@ -2247,7 +2257,7 @@ with tab1:
             is_broll_doc = ("Modo 2" not in audio_mode and "Realista" in style_choice)
 
             est_mins = round((len(scenes) * 8) / 60.0, 1)
-            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — v3.8 Ativo!")
+            st.success(f"✅ {len(scenes)} Cenas em Linha Única prontas (~{est_mins} min) — v3.9 Ativo!")
             all_prompts_text = []
 
             for idx, sc in enumerate(scenes, 1):
@@ -2306,7 +2316,7 @@ with tab1:
                 st.code(full_txt_joined, language="text")
 
 with tab2:
-    st.subheader(f"Montagem Local FFmpeg.wasm v3.8 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
+    st.subheader(f"Montagem Local FFmpeg.wasm v3.9 ({'9:16 Vertical' if is_vertical else '16:9 Horizontal'})")
     is_1to1_active = bool(st.session_state.get("custom_audio_1to1_lock", False))
     render_ffmpeg_wasm_assembler(st.session_state.get("saved_script", ""), selected_lang, active_api_key, is_vertical, preserve_1to1=is_1to1_active)
 
@@ -2342,4 +2352,4 @@ with tab3:
             file_name="Kit_Publicacao_SEO_Thumbnail.txt",
             use_container_width=True
         )
-# FIM DO ARQUIVO SAAS ULTIMATE v3.8 COMPLETO
+# FIM DO ARQUIVO SAAS ULTIMATE v3.9 COMPLETO
