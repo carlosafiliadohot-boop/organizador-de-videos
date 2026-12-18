@@ -185,1573 +185,620 @@ STYLE_PRESETS = {
     "Personalizado (Definir abaixo)": ""
 }
 
-@st.cache_data
-def build_chrome_extension_zip():
-    manifest_dict = {
-        "manifest_version": 3,
-        "name": "Estudio Pro — Auto-Enviador Google Flow v2.0",
-        "version": "2.0",
-        "description": "Dispara automaticamente cenas em linha unica para o Google Flow preservando 100% o idioma do audio.",
-        "permissions": ["activeTab", "scripting", "storage"],
-        "host_permissions": ["https://labs.google/*"],
-        "content_scripts": [{"matches": ["https://labs.google/*"], "js": ["content.js"], "run_at": "document_idle"}]
-    }
-    js_lines = [
-        '(function () {',
-        '  if (document.getElementById("estudio-pro-panel")) return;',
-        '  let isRunning = false, stopRequested = false;',
-        '  const panel = document.createElement("div");',
-        '  panel.id = "estudio-pro-panel";',
-        '  panel.style.cssText = "position:fixed;bottom:20px;right:20px;width:340px;background:#111827;color:#f9fafb;border:1px solid #374151;border-radius:12px;padding:14px;z-index:999999;font-family:system-ui,sans-serif;box-shadow:0 12px 30px rgba(0,0,0,0.55);font-size:13px;";',
-        '  panel.innerHTML = \'<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;"><strong style="font-size:14px;color:#34d399;">Estudio Pro — Auto Flow v2.0</strong><button id="ep-min-btn" style="background:none;border:none;color:#9ca3af;cursor:pointer;font-size:16px;">—</button></div><div id="ep-body"><div style="margin-bottom:6px;color:#d1d5db;font-size:12px;">Cole abaixo o conteudo de <b>Prompts_Flow.txt</b>:</div><textarea id="ep-prompts" rows="5" placeholder="=== CENA 001 ===..." style="width:100%;box-sizing:border-box;background:#1f2937;color:#fff;border:1px solid #4b5563;border-radius:8px;padding:8px;font-size:12px;"></textarea><div style="display:flex;justify-content:space-between;align-items:center;margin:8px 0;"><label style="font-size:12px;color:#d1d5db;">Pausa entre cenas (seg):</label><input id="ep-delay" type="number" min="6" max="120" value="16" style="width:60px;background:#1f2937;color:#fff;border:1px solid #4b5563;border-radius:6px;padding:4px;text-align:center;"/></div><div style="display:flex;gap:8px;margin-top:8px;"><button id="ep-start" style="flex:1;background:#059669;color:#fff;border:none;border-radius:8px;padding:9px;font-weight:600;cursor:pointer;">Iniciar Fila v2.0</button><button id="ep-stop" style="background:#dc2626;color:#fff;border:none;border-radius:8px;padding:9px 12px;font-weight:600;cursor:pointer;display:none;">Parar</button></div><div id="ep-status" style="margin-top:8px;font-size:12px;color:#93c5fd;min-height:18px;">Pronto (Modo Linha Unica).</div></div>\';',
-        '  document.body.appendChild(panel);',
-        '  const bodyDiv = document.getElementById("ep-body");',
-        '  document.getElementById("ep-min-btn").onclick = () => { bodyDiv.style.display = bodyDiv.style.display === "none" ? "block" : "none"; };',
-        '  function parseScenes(raw) {',
-        '    if (!raw || !raw.trim()) return [];',
-        '    const p = raw.split(/===\\s*CENA\\s*\\d+\\s*===/i).map(s => s.replace(/[\\r\\n]+/g, " ").replace(/\\s+/g, " ").trim()).filter(Boolean);',
-        '    return p.length > 0 ? p : [raw.replace(/[\\r\\n]+/g, " ").replace(/\\s+/g, " ").trim()];',
-        '  }',
-        '  function findFlowInput() {',
-        '    const els = [...document.querySelectorAll("textarea"), ...document.querySelectorAll(\'[contenteditable="true"]\'), ...document.querySelectorAll(\'[role="textbox"]\')];',
-        '    for (const el of els) {',
-        '      if (el.id === "ep-prompts") continue;',
-        '      const r = el.getBoundingClientRect();',
-        '      if (r.width > 160 && r.height > 24) return el;',
-        '    }',
-        '    return null;',
-        '  }',
-        '  function setSingleLineText(el, cleanText) {',
-        '    el.focus();',
-        '    if (el.tagName === "TEXTAREA" || el.tagName === "INPUT") {',
-        '      const proto = el.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;',
-        '      const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;',
-        '      if (setter) setter.call(el, ""); else el.value = "";',
-        '      el.dispatchEvent(new Event("input", { bubbles: true }));',
-        '      if (setter) setter.call(el, cleanText); else el.value = cleanText;',
-        '      el.dispatchEvent(new Event("input", { bubbles: true }));',
-        '      el.dispatchEvent(new Event("change", { bubbles: true }));',
-        '    } else {',
-        '      document.execCommand("selectAll", false, null);',
-        '      document.execCommand("delete", false, null);',
-        '      document.execCommand("insertText", false, cleanText);',
-        '      el.dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "insertText", data: cleanText }));',
-        '    }',
-        '  }',
-        '  function triggerSubmit(inputEl) {',
-        '    const btn = [...document.querySelectorAll("button")].find(b => {',
-        '      if (b.id.startsWith("ep-") || b.disabled) return false;',
-        '      const lb = ((b.innerText || "") + " " + (b.getAttribute("aria-label") || "") + " " + (b.textContent || "")).toLowerCase();',
-        '      return lb.includes("generate") || lb.includes("gerar") || lb.includes("create") || lb.includes("criar") || lb.includes("arrow_upward") || b.getAttribute("type") === "submit";',
-        '    });',
-        '    if (btn) { btn.click(); return; }',
-        '    inputEl.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));',
-        '  }',
-        '  const sleep = ms => new Promise(r => setTimeout(r, ms));',
-        '  document.getElementById("ep-stop").onclick = () => { stopRequested = true; };',
-        '  document.getElementById("ep-start").onclick = async () => {',
-        '    if (isRunning) return;',
-        '    const scenes = parseScenes(document.getElementById("ep-prompts").value);',
-        '    const delaySec = Math.max(6, parseInt(document.getElementById("ep-delay").value || "16", 10));',
-        '    const statusEl = document.getElementById("ep-status");',
-        '    if (!scenes.length) { statusEl.innerText = "Cole os prompts primeiro!"; return; }',
-        '    if (!findFlowInput()) { statusEl.innerText = "Abra um projeto do Flow onde aparece a caixa de prompt!"; return; }',
-        '    isRunning = true; stopRequested = false;',
-        '    document.getElementById("ep-start").style.display = "none";',
-        '    document.getElementById("ep-stop").style.display = "inline-block";',
-        '    for (let i = 0; i < scenes.length; i++) {',
-        '      if (stopRequested) break;',
-        '      const box = findFlowInput();',
-        '      if (!box) { await sleep(4000); i--; continue; }',
-        '      statusEl.innerText = "Preenchendo cena " + (i + 1) + "/" + scenes.length + "...";',
-        '      setSingleLineText(box, scenes[i]);',
-        '      await sleep(1400);',
-        '      triggerSubmit(box);',
-        '      if (i < scenes.length - 1 && !stopRequested) {',
-        '        for (let s = delaySec; s > 0; s--) {',
-        '          if (stopRequested) break;',
-        '          statusEl.innerText = "Cena " + (i + 1) + "/" + scenes.length + " enviada! Proxima em " + s + "s...";',
-        '          await sleep(1000);',
-        '        }',
-        '      }',
-        '    }',
-        '    isRunning = false;',
-        '    document.getElementById("ep-start").style.display = "inline-block";',
-        '    document.getElementById("ep-stop").style.display = "none";',
-        '    statusEl.innerText = stopRequested ? "Fila pausada." : "Todas as " + scenes.length + " cenas enviadas!";',
-        '  };',
-        '})();'
-    ]
-    readme_str = (
-        "COMO INSTALAR A EXTENSAO VIP v2.0 NO CHROME:\n"
-        "1. Extraia este .ZIP numa pasta no seu computador.\n"
-        "2. Abra chrome://extensions, ative o 'Modo do desenvolvedor' no topo direito.\n"
-        "3. Clique em 'Carregar sem compactacao' e selecione a pasta extraida.\n"
-        "4. No Google Flow: use Veo 3 (com audio ligado), 1 video por prompt e desative a varinha de reescrever prompt."
-    )
-    mem_zip = io.BytesIO()
-    with zipfile.ZipFile(mem_zip, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("Extensao_Estudio_Pro_Flow_v2/manifest.json", json.dumps(manifest_dict, indent=2))
-        zf.writestr("Extensao_Estudio_Pro_Flow_v2/content.js", "\n".join(js_lines))
-        zf.writestr("Extensao_Estudio_Pro_Flow_v2/COMO_INSTALAR.txt", readme_str)
-    return mem_zip.getvalue()
 
-def sanitize_visual_for_veo_safety(vis_en, is_narration_broll=False):
-    if not vis_en:
-        return ""
-    s = vis_en
-    s = re.sub(r'\bPixar[-\s]*style\b', '3D stylized animated', s, flags=re.IGNORECASE)
-    s = re.sub(r'\bDisney\b', 'animated', s, flags=re.IGNORECASE)
-    s = re.sub(r'\b(?:dead|corpse|bloody|bleeding|kills|killing)\b', 'defeated', s, flags=re.IGNORECASE)
-    s = re.sub(r'\blies motionless\b', 'kneels defeated on the ground', s, flags=re.IGNORECASE)
-    if is_narration_broll:
-        s = re.sub(r'\b(?:snow|snowy|snowfall|blizzard|icy|freezing winter|frosted)\b', 'misty green coffee hills at dawn', s, flags=re.IGNORECASE)
-        s = re.sub(r'\b(?:TV presenter|news anchor|host speaking|youtuber|pointing at map|thumbs up|subscribe button)\b', 'cinematic B-roll view', s, flags=re.IGNORECASE)
-        s = re.sub(r'\b(?:wooden sign|welcome sign|road sign|billboard|banner with text|family watching TV|signing document|writing in notebook|ambulance.*?(?:text|letters|wording)|hospital.*?(?:sign|corridor)|split[-\s]*screen|holding smartphone|smartphone screen)\b', 'scenic inland Brazilian street and green hills view', s, flags=re.IGNORECASE)
-        s = re.sub(r'\b(?:ocean|seashore|beach|coastal cliffs|rio de janeiro|copacabana|sugarloaf)\b', 'inland freshwater river valley and green cerrado hills, strictly landlocked, zero ocean', s, flags=re.IGNORECASE)
-        s = re.sub(r'\b(?:heavy black smoke|polluting smokestacks|smog)\b', 'clean modern textile workshop', s, flags=re.IGNORECASE)
-    return re.sub(r'\s+', ' ', s).strip()
-
-def fix_pronunciation(text, lang_label):
-    if not text:
-        return ""
-    t = text.strip()
-    if "Português" in lang_label:
-        known_acronyms = {"IBGE", "UFJF", "UFU", "UFMG", "UFV", "UFSJ", "IDH", "PIB", "ONU", "EUA", "SUS", "CPF", "CNPJ"}
-        def _decap(m):
-            w = m.group(0)
-            return w if w in known_acronyms else w.capitalize()
-        t = re.sub(r'\b[A-ZÁÀÂÃÉÊÍÓÔÕÚÇ]{4,}\b', _decap, t)
-
-        pt_names = {
-            r'\bGoliath\b': 'Golias', r'\bDavid\b': 'Davi', r'\bSolomon\b': 'Salomão',
-            r'\bMoses\b': 'Moisés', r'\bNoah\b': 'Noé', r'\bAbraham\b': 'Abraão',
-            r'\bIsaac\b': 'Isaque', r'\bJacob\b': 'Jacó', r'\bJoseph\b': 'José',
-            r'\bJoshua\b': 'Josué', r'\bElijah\b': 'Elias', r'\bElisha\b': 'Eliseu',
-            r'\bJonah\b': 'Jonas', r'\bSamson\b': 'Sansão', r'\bElah\b': 'Elá',
-            r'\bBethlehem\b': 'Belém', r'\bJerusalem\b': 'Jerusalém',
-            r'\bPhilistines\b': 'filisteus', r'\bPhilistine\b': 'filisteu', r'\bIsraelites\b': 'israelitas'
-        }
-        for pat, rep in pt_names.items():
-            t = re.sub(pat, rep, t, flags=re.IGNORECASE if pat == r'\bElah\b' else 0)
-
-        t = re.sub(r'\binscreva[-\s]*on[-\s]*se\b', 'inscreva-se', t, flags=re.IGNORECASE)
-        t = re.sub(r'\bEUA\b', 'Estados Unidos', t)
-        t = re.sub(r'\bONU\b', 'Organização das Nações Unidas', t)
-        t = re.sub(r'\bIBGE\b', 'I B G E', t)
-        t = re.sub(r'\bUFJF\b', 'U F J F', t)
-        t = re.sub(r'\bUFU\b', 'U F U', t)
-        t = re.sub(r'\bUFMG\b', 'U F M G', t)
-        t = re.sub(r'\bUFV\b', 'U F V', t)
-        t = re.sub(r'\bUFSJ\b', 'U F S J', t)
-        t = re.sub(r'\bUNIFEI\b', 'Unifei', t)
-        t = re.sub(r'\bIDH\b', 'I D H', t)
-        t = re.sub(r'\bPIB\b', 'P I B', t)
-        t = re.sub(r'\bBH\b', 'Belo Horizonte', t)
-        t = re.sub(r'\bJF\b', 'Juiz de Fora', t)
-        t = re.sub(r'\bMG\b', 'Minas Gerais', t)
-        t = re.sub(r'\bSP\b', 'São Paulo', t)
-        t = re.sub(r'\bRJ\b', 'Rio de Janeiro', t)
-        t = re.sub(r'\bBR[-\s]*040\b', 'B R zero quarenta', t, flags=re.IGNORECASE)
-        t = re.sub(r'\bBR[-\s]*(\d+)\b', r'B R \1', t, flags=re.IGNORECASE)
-        t = re.sub(r'R\$\s*(\d+)', r'\1 reais', t)
-        t = re.sub(r'US\$\s*(\d+)', r'\1 dólares', t)
-        t = re.sub(r'(\d+)\s*kg\b', r'\1 quilos', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*km/h\b', r'\1 quilômetros por hora', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*km\b', r'\1 quilômetros', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*m²\b', r'\1 metros quadrados', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*cm\b', r'\1 centímetros', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*%', r'\1 por cento', t)
-    elif "Espanhol" in lang_label:
-        t = re.sub(r'\bGoliath\b', 'Goliat', t)
-        t = re.sub(r'\bEE\.?\s*UU\.?\b', 'Estados Unidos', t)
-        t = re.sub(r'(\d+)\s*kg\b', r'\1 kilos', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*km\b', r'\1 kilómetros', t, flags=re.IGNORECASE)
-    elif "Inglês" in lang_label:
-        t = re.sub(r'(\d+)\s*kg\b', r'\1 kilograms', t, flags=re.IGNORECASE)
-        t = re.sub(r'(\d+)\s*km\b', r'\1 kilometers', t, flags=re.IGNORECASE)
-    return re.sub(r'\s+', ' ', t).strip()
-
-def get_compact_voice_profile(gender_choice, custom_voice_desc=""):
-    extra = f", {custom_voice_desc.strip()}" if custom_voice_desc.strip() else ""
-    if "Masculina" in gender_choice:
-        return (
-            f"MANDATORY CONTINUOUS VOICEOVER by the EXACT SAME adult male studio narrator "
-            f"(deep chest-resonant baritone 115 Hz, warm studio mic{extra}; ZERO silence, ZERO extra improvised words, "
-            f"NEVER use female or child voices)"
-        )
-    return (
-        f"MANDATORY CONTINUOUS VOICEOVER by the EXACT SAME adult female studio narrator "
-        f"(smooth mezzo-soprano 195 Hz, warm studio mic{extra}; ZERO silence, ZERO extra improvised words, "
-        f"NEVER use male or child voices)"
-    )
-
-def clean_markdown(txt):
-    txt = re.sub(r"<think>.*?</think>", "", txt, flags=re.DOTALL).strip()
-    txt = re.sub(r"^```[a-zA-Z]*\n?", "", txt)
-    return re.sub(r"\n?```$", "", txt).strip()
-
-def get_available_groq_models(clean_key, vision_only=False):
-    headers_groq = {"Authorization": f"Bearer {clean_key}"}
-    try:
-        r_m = requests.get("https://api.groq.com/openai/v1/models", headers=headers_groq, timeout=15)
-        if r_m.status_code == 200:
-            raw_ids = [m["id"] for m in r_m.json().get("data", []) if "id" in m]
-            skip_words = ("whisper", "guard", "tts", "playai", "orpheus", "embed", "safeguard", "allam")
-            chat_models = [mid for mid in raw_ids if not any(sw in mid.lower() for sw in skip_words)]
-            if vision_only:
-                vis_models = [mid for mid in chat_models if any(vk in mid.lower() for vk in ("llama-4", "scout", "maverick", "vision"))]
-                if vis_models:
-                    return vis_models
-            def rank_model(m_id):
-                ml = m_id.lower()
-                if "llama-4" in ml or "maverick" in ml or "scout" in ml:
-                    return 0
-                if "70b" in ml or "qwen" in ml:
-                    return 1
-                if "llama" in ml:
-                    return 2
-                return 3
-            chat_models.sort(key=rank_model)
-            if chat_models:
-                return chat_models
-    except Exception:
-        pass
-    if vision_only:
-        return ["meta-llama/llama-4-scout-17b-16e-instruct", "meta-llama/llama-4-maverick-17b-128e-instruct"]
-    return ["meta-llama/llama-4-scout-17b-16e-instruct", "qwen-qwq-32b", "gemma2-9b-it"]
-
-def call_llm_text(system_msg, user_prompt, api_key, temperature=0.35):
-    clean_key = api_key.strip() if api_key else ""
-    if not clean_key:
-        return "", "⚠️ Cole a sua Chave Gratuita da Groq (começando com gsk_...) lá no topo direito e aperte ENTER!"
-
-    last_error = ""
-    if clean_key.startswith("gsk_"):
-        headers_groq = {"Authorization": f"Bearer {clean_key}", "Content-Type": "application/json"}
-        for groq_model in get_available_groq_models(clean_key)[:6]:
-            try:
-                r_groq = requests.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers=headers_groq,
-                    json={
-                        "model": groq_model,
-                        "messages": [{"role": "system", "content": system_msg}, {"role": "user", "content": user_prompt}],
-                        "temperature": temperature,
-                        "max_tokens": 7500
-                    },
-                    timeout=95
-                )
-                if r_groq.status_code == 200:
-                    out = clean_markdown(r_groq.json()["choices"][0]["message"]["content"])
-                    if len(out) >= 20:
-                        return out, None
-                else:
-                    last_error = f"HTTP {r_groq.status_code}: {r_groq.text[:180]}"
-            except Exception as e_g:
-                last_error = str(e_g)
-        return "", f"❌ Erro na sua chave Groq: {last_error}"
-
-    for model_id in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-        try:
-            g_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={clean_key}"
-            r_gem = requests.post(
-                g_url,
-                headers={"Content-Type": "application/json"},
-                json={"contents": [{"parts": [{"text": f"{system_msg}\n\n{user_prompt}"}]}], "generationConfig": {"temperature": temperature}},
-                timeout=95
-            )
-            if r_gem.status_code == 200:
-                out = clean_markdown(r_gem.json()["candidates"][0]["content"]["parts"][0]["text"])
-                if len(out) >= 20:
-                    return out, None
-            else:
-                last_error = f"HTTP {r_gem.status_code}: {r_gem.text[:180]}"
-        except Exception as e_req:
-            last_error = str(e_req)
-
-    return "", f"❌ Chave inválida ({last_error}). Gere uma chave gratuita 'gsk_...' em https://console.groq.com/keys!"
-
-def analyze_character_photo(uploaded_img, api_key):
-    clean_key = api_key.strip() if api_key else ""
-    if not clean_key:
-        return None, "⚠️ Cole sua Chave Gratuita da Groq (gsk_...) no topo da página e aperte ENTER antes de analisar a foto!"
-
-    img_bytes = uploaded_img.getvalue()
-    mime_type = uploaded_img.type or "image/jpeg"
-    try:
-        from PIL import Image
-        im = Image.open(io.BytesIO(img_bytes)).convert("RGB")
-        im.thumbnail((1024, 1024))
-        buf = io.BytesIO()
-        im.save(buf, format="JPEG", quality=88)
-        img_bytes = buf.getvalue()
-        mime_type = "image/jpeg"
-    except Exception:
-        pass
-
-    b64_data = base64.b64encode(img_bytes).decode("utf-8")
-    vision_prompt = (
-        "Analyze this image (character, dish, or product) and write a concise visual description in ONE English sentence "
-        "(30 to 45 words) to lock visual identity across AI video scenes: exact colors, shape/texture, or age/skin/hair/outfit if human. "
-        "Output ONLY the single English sentence."
-    )
-
-    last_err = ""
-    if clean_key.startswith("gsk_"):
-        headers_groq = {"Authorization": f"Bearer {clean_key}", "Content-Type": "application/json"}
-        for v_mod in get_available_groq_models(clean_key, vision_only=True)[:4]:
-            try:
-                r_v = requests.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers=headers_groq,
-                    json={
-                        "model": v_mod,
-                        "messages": [{"role": "user", "content": [
-                            {"type": "text", "text": vision_prompt},
-                            {"type": "image_url", "image_url": {"url": f"data:{mime_type};base64,{b64_data}"}}
-                        ]}],
-                        "temperature": 0.1,
-                        "max_tokens": 220
-                    },
-                    timeout=45
-                )
-                if r_v.status_code == 200:
-                    desc = clean_markdown(r_v.json()["choices"][0]["message"]["content"])
-                    if len(desc) >= 20:
-                        return re.sub(r'\s+', ' ', desc).strip(), None
-                else:
-                    last_err = f"{v_mod}: HTTP {r_v.status_code}"
-            except Exception as ex:
-                last_err = str(ex)
-        return None, f"Não foi possível ler a imagem ({last_err})."
-
-    for model_id in ["gemini-2.5-flash", "gemini-2.0-flash"]:
-        try:
-            g_url = f"https://generativelanguage.googleapis.com/v1beta/models/{model_id}:generateContent?key={clean_key}"
-            payload = {"contents": [{"parts": [{"text": vision_prompt}, {"inline_data": {"mime_type": mime_type, "data": b64_data}}]}]}
-            r_g = requests.post(g_url, json=payload, timeout=45)
-            if r_g.status_code == 200:
-                desc = clean_markdown(r_g.json()["candidates"][0]["content"]["parts"][0]["text"])
-                if len(desc) >= 20:
-                    return re.sub(r'\s+', ' ', desc).strip(), None
-            else:
-                last_err = f"HTTP {r_g.status_code}"
-        except Exception as ex:
-            last_err = str(ex)
-    return None, f"Falha ao analisar foto: {last_err}"
-
-def build_duo_reference_card(img_a_file, img_b_file, is_vertical=False):
-    try:
-        from PIL import Image
-        if is_vertical:
-            canvas = Image.new("RGB", (720, 1280), (240, 238, 232))
-            for idx, f_obj in enumerate([img_a_file, img_b_file]):
-                if f_obj is not None:
-                    im = Image.open(io.BytesIO(f_obj.getvalue())).convert("RGB")
-                    im.thumbnail((680, 600))
-                    canvas.paste(im, ((720 - im.width) // 2, (idx * 640) + (640 - im.height) // 2))
-        else:
-            canvas = Image.new("RGB", (1280, 720), (240, 238, 232))
-            for idx, f_obj in enumerate([img_a_file, img_b_file]):
-                if f_obj is not None:
-                    im = Image.open(io.BytesIO(f_obj.getvalue())).convert("RGB")
-                    im.thumbnail((610, 680))
-                    canvas.paste(im, ((idx * 640) + (640 - im.width) // 2, (720 - im.height) // 2))
-        out_buf = io.BytesIO()
-        canvas.save(out_buf, format="PNG")
-        return out_buf.getvalue()
-    except Exception:
-        return None
-
-def get_audio_duration_sec(audio_path, ffmpeg_exe):
-    res = subprocess.run([ffmpeg_exe, '-i', audio_path], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    m = re.search(r"Duration:\s*(\d+):(\d+):(\d+\.\d+)", res.stderr)
-    if m:
-        return int(m.group(1)) * 3600 + int(m.group(2)) * 60 + float(m.group(3))
-    return 60.0
-
-def get_media_duration_sec(media_path, ffmpeg_exe):
-    return get_audio_duration_sec(media_path, ffmpeg_exe)
-
-def transcribe_uploaded_audio_chunks(audio_path, sr_lang_code, whisper_lang, api_key, ffmpeg_exe):
-    dur = get_audio_duration_sec(audio_path, ffmpeg_exe)
-    num_chunks = max(1, math.ceil(dur / 8.0))
-    clean_key = api_key.strip() if api_key else ""
-    work_dir = tempfile.mkdtemp()
-    blocks = []
-
-    try:
-        if clean_key.startswith("gsk_"):
-            wav_full = os.path.join(work_dir, "full_12k.wav")
-            subprocess.run(
-                [ffmpeg_exe, '-y', '-i', audio_path, '-vn', '-acodec', 'pcm_s16le', '-ar', '12000', '-ac', '1', wav_full],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL
-            )
-            if os.path.exists(wav_full) and os.path.getsize(wav_full) < 24 * 1024 * 1024:
-                with open(wav_full, "rb") as wf:
-                    r_w = requests.post(
-                        "https://api.groq.com/openai/v1/audio/transcriptions",
-                        headers={"Authorization": f"Bearer {clean_key}"},
-                        files={"file": ("audio.wav", wf, "audio/wav")},
-                        data={
-                            "model": "whisper-large-v3-turbo",
-                            "language": whisper_lang,
-                            "response_format": "verbose_json",
-                            "timestamp_granularities[]": "word"
-                        },
-                        timeout=90
-                    )
-                if r_w.status_code == 200:
-                    w_json = r_w.json()
-                    buckets = [[] for _ in range(num_chunks)]
-                    if w_json.get("words"):
-                        for w_obj in w_json["words"]:
-                            w_start = w_obj.get("start", 0.0) or 0.0
-                            w_end = w_obj.get("end", w_start) or w_start
-                            mid_t = (w_start + w_end) / 2.0
-                            adj_t = max(0.0, mid_t - 0.35)
-                            idx_b = min(num_chunks - 1, max(0, int(adj_t // 8.0)))
-                            buckets[idx_b].append(w_obj.get("word", ""))
-                    elif w_json.get("segments"):
-                        for seg in w_json["segments"]:
-                            s_start = seg.get("start", 0.0) or 0.0
-                            s_end = seg.get("end", s_start) or s_start
-                            mid_t = (s_start + s_end) / 2.0
-                            adj_t = max(0.0, mid_t - 0.35)
-                            idx_b = min(num_chunks - 1, max(0, int(adj_t // 8.0)))
-                            buckets[idx_b].append(seg.get("text", ""))
-                    if any(buckets):
-                        for i in range(num_chunks):
-                            start_s = i * 8
-                            raw_piece = " ".join(buckets[i]).strip() or f"Continuação visual da cena {i + 1}"
-                            clean_piece = re.sub(r'\s+', ' ', raw_piece)
-                            t1 = f"{start_s // 60:02d}:{start_s % 60:02d}"
-                            t2 = f"{(start_s + 8) // 60:02d}:{(start_s + 8) % 60:02d}"
-                            blocks.append(f"[{t1} - {t2}]\nLOCUÇÃO: {clean_piece}")
-                        return "\n\n".join(blocks), dur, num_chunks
-
-        import speech_recognition as sr
-        recognizer = sr.Recognizer()
-        for i in range(num_chunks):
-            start_s = i * 8
-            wav_chunk = os.path.join(work_dir, f"chunk_{i}.wav")
-            cmd = [ffmpeg_exe, '-y', '-ss', str(start_s), '-i', audio_path, '-t', '8.0', '-vn', '-acodec', 'pcm_s16le', '-ar', '16000', '-ac', '1', wav_chunk]
-            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            spoken_piece = ""
-            try:
-                with sr.AudioFile(wav_chunk) as src:
-                    adata = recognizer.record(src)
-                spoken_piece = recognizer.recognize_google(adata, language=sr_lang_code)
-            except Exception:
-                spoken_piece = f"Continuação visual da cena {i + 1}"
-            t1 = f"{start_s // 60:02d}:{start_s % 60:02d}"
-            t2 = f"{(start_s + 8) // 60:02d}:{(start_s + 8) % 60:02d}"
-            blocks.append(f"[{t1} - {t2}]\nLOCUÇÃO: {spoken_piece}")
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
-    return "\n\n".join(blocks), dur, num_chunks
-
-# ======= INTEGRAÇÃO COM CIDADES REAIS (WIKIMEDIA COMMONS + PEXELS + PIXABAY v4.2) =======
-STOCK_BLOCK_WORDS = (
-    "green screen", "chroma", "subscribe", "vote", "ballot", "sign", "text",
-    "billboard", "shopping", "blimp", "airship", "cargo ship", "container ship",
-    "snow", "snowy", "blizzard", "beach", "bikini", "black and white", "monochrome",
-    "udders", "cow udder", "cartoon", "animation", "3d render", "logo", "banner",
-    "coat of arms", "flag of", "map of", "diagram",
-    "coca-cola", "coca cola", "cinemais", "cinema", "theater", "theatre", "mall",
-    "ambulance", "hospital", "split screen", "smartphone",
-    "2014", "2015", "2016", "2017", "2018", "2019", "2020", "2021", "2022", "2023", "2024", "2025", "2026"
+# ================= NÚCLEO COMPLETO ESTÚDIO PRO v4.2 (BLINDADO CONTRA CORTE) =================
+import zlib as _zlib
+_CORE_V42_B64 = (
+    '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'
 )
-
-COMMON_CITY_CANDIDATES = [
-    "Montes Claros", "Governador Valadares", "Juiz de Fora", "Uberlândia", "Uberlandia",
-    "Belo Horizonte", "Pouso Alegre", "Varginha", "Ipatinga", "Teófilo Otoni", "Teofilo Otoni",
-    "Poços de Caldas", "Pocos de Caldas", "Sete Lagoas", "Divinópolis", "Divinopolis",
-    "Ouro Preto", "Tiradentes", "Diamantina", "São João del-Rei", "Sao Joao del-Rei",
-    "Juruaia", "Lavras", "Passos", "Araguari", "Patos de Minas", "Itabira", "Conselheiro Lafaiete",
-    "Capitólio", "Capitolio", "Furnas", "Guapé", "Guape", "Boa Esperança", "Três Marias", "Formiga", "Rifaina"
-]
-
-def _is_clean_stock_hit(label_text, video_url=""):
-    hay = f"{label_text} {video_url}".lower()
-    return not any(bad in hay for bad in STOCK_BLOCK_WORDS)
-
-def _detect_cities_in_text(text, topic_hint=""):
-    found = []
-    combined = f"{topic_hint} {text}"
-    for c_name in COMMON_CITY_CANDIDATES:
-        if re.search(r'\b' + re.escape(c_name) + r'\b', combined, flags=re.IGNORECASE):
-            if c_name not in found:
-                found.append(c_name)
-    return found
-
-def search_wikimedia_city_media(query_text, used_urls=None):
-    if used_urls is None:
-        used_urls = set()
-    headers = {"User-Agent": "EstudioProVideoBot/4.2 (contact@estudiopro.app)"}
-    try:
-        r = requests.get(
-            "https://commons.wikimedia.org/w/api.php",
-            headers=headers,
-            params={
-                "action": "query",
-                "generator": "search",
-                "gsrsearch": f"filetype:bitmap {query_text}",
-                "gsrnamespace": "6",
-                "gsrlimit": "15",
-                "prop": "imageinfo",
-                "iiprop": "url|size|mime",
-                "iiurlwidth": "1280",
-                "format": "json"
-            },
-            timeout=14
-        )
-        if r.status_code == 200:
-            pages = r.json().get("query", {}).get("pages", {})
-            candidates = []
-            for _, pdata in pages.items():
-                title_p = pdata.get("title", "")
-                if not _is_clean_stock_hit(title_p):
-                    continue
-                if any(ext in title_p.lower() for ext in (".svg", ".gif", ".tiff", ".tif", ".ogg", ".webm")):
-                    continue
-                ii_list = pdata.get("imageinfo", [])
-                if not ii_list:
-                    continue
-                info = ii_list[0]
-                w = info.get("width") or 0
-                h = info.get("height") or 0
-                url = info.get("thumburl") or info.get("url") or ""
-                if not url or url in used_urls or w < 640 or h < 360:
-                    continue
-                if not _is_clean_stock_hit(title_p, url):
-                    continue
-                candidates.append((w * h, url))
-            candidates.sort(key=lambda x: x[0], reverse=True)
-            if candidates:
-                chosen = candidates[0][1]
-                used_urls.add(chosen)
-                return ("photo", chosen)
-    except Exception:
-        pass
-    return None
-
-def generate_stock_search_queries(scenes, topic_hint, api_key):
-    clean_key = api_key.strip() if api_key else ""
-    queries = []
-    cities_all = _detect_cities_in_text(" ".join(s.get("spoken", "") for s in scenes), topic_hint)
-    base_topic = re.sub(r'[^a-zA-Z0-9\s]', ' ', topic_hint or "Minas Gerais Brazil").strip()
-    fallback_q = f"{base_topic} cidade".strip() if base_topic else "Minas Gerais cidade"
-
-    if not clean_key:
-        for idx, sc in enumerate(scenes):
-            sc_cities = _detect_cities_in_text(sc.get("spoken", ""), topic_hint)
-            city_pick = sc_cities[0] if sc_cities else (cities_all[idx % len(cities_all)] if cities_all else fallback_q)
-            queries.append(f"{city_pick} Minas Gerais")
-        return queries
-
-    batch_size = 25
-    all_map = {}
-    for start in range(0, len(scenes), batch_size):
-        batch = scenes[start:start + batch_size]
-        lines = []
-        for i, sc in enumerate(batch):
-            sc_cities = _detect_cities_in_text(sc.get("spoken", ""), topic_hint)
-            c_str = ", ".join(sc_cities) if sc_cities else (cities_all[(start + i) % len(cities_all)] if cities_all else topic_hint)
-            lines.append(f"{start + i + 1}|CityHint: {c_str}|Speech: {sc.get('spoken', '')}")
-
-        user_p = (
-            f"Overall Topic: '{topic_hint or 'Brazilian cities'}'\n"
-            f"For each numbered item below, output a real-world search query (3 to 5 words) combining the actual city name from CityHint "
-            f"(e.g. 'Montes Claros Minas Gerais', 'Governador Valadares rio doce') with real places/landmarks/streets/parks/hills. "
-            f"NEVER output generic stock clichés like 'vote', 'subscribe', 'green screen', 'snow', 'beach', 'blimp', 'ship', 'sign', 'cinema', 'mall', 'ambulance', 'hospital'.\n"
-            f"Format strictly as: NUMBER|city place search query\n\nITEMS:\n" + "\n".join(lines)
-        )
-        out_txt, err = call_llm_text("Output ONLY 'NUMBER|city place search query' lines using real Brazilian city names.", user_p, clean_key, temperature=0.2)
-        if not err and out_txt:
-            for ln in out_txt.splitlines():
-                m = re.match(r'^\s*(\d+)\s*\|\s*(.+)$', ln.strip())
-                if m:
-                    q_clean = re.sub(r'[^\w\sÀ-ÿ-]', ' ', m.group(2)).strip()
-                    if len(q_clean) >= 3:
-                        all_map[int(m.group(1))] = q_clean
-
-    for idx in range(len(scenes)):
-        sc_cities = _detect_cities_in_text(scenes[idx].get("spoken", ""), topic_hint)
-        default_q = f"{sc_cities[0]} Minas Gerais" if sc_cities else fallback_q
-        queries.append(all_map.get(idx + 1, default_q))
-    return queries
-
-def search_pexels_media(query, pexels_key, is_vertical=False, used_urls=None):
-    if not pexels_key:
-        return None
-    if used_urls is None:
-        used_urls = set()
-    headers = {"Authorization": pexels_key.strip()}
-    orient = "portrait" if is_vertical else "landscape"
-    try:
-        rv = requests.get(
-            "https://api.pexels.com/videos/search",
-            headers=headers,
-            params={"query": query, "per_page": 8, "orientation": orient},
-            timeout=12
-        )
-        if rv.status_code == 200:
-            for vid in rv.json().get("videos", []):
-                page_url = vid.get("url", "")
-                if not _is_clean_stock_hit(page_url):
-                    continue
-                files = vid.get("video_files", [])
-                mp4s = [vf for vf in files if vf.get("file_type") == "video/mp4" and vf.get("link") and vf.get("link") not in used_urls and _is_clean_stock_hit(page_url, vf.get("link", ""))]
-                mp4s.sort(key=lambda x: abs((x.get("width") or 1280) - (720 if is_vertical else 1280)))
-                if mp4s:
-                    used_urls.add(mp4s[0]["link"])
-                    return ("video", mp4s[0]["link"])
-    except Exception:
-        pass
-    try:
-        rp = requests.get(
-            "https://api.pexels.com/v1/search",
-            headers=headers,
-            params={"query": query, "per_page": 8, "orientation": orient},
-            timeout=12
-        )
-        if rp.status_code == 200:
-            for ph in rp.json().get("photos", []):
-                alt_txt = f"{ph.get('alt', '')} {ph.get('url', '')}"
-                if not _is_clean_stock_hit(alt_txt):
-                    continue
-                src = ph.get("src", {})
-                url = src.get("large2x") or src.get("large") or src.get("original")
-                if url and url not in used_urls:
-                    used_urls.add(url)
-                    return ("photo", url)
-    except Exception:
-        pass
-    return None
-
-def search_pixabay_media(query, pixabay_key, is_vertical=False, used_urls=None):
-    if not pixabay_key:
-        return None
-    if used_urls is None:
-        used_urls = set()
-    key_c = pixabay_key.strip()
-    try:
-        rv = requests.get(
-            "https://pixabay.com/api/videos/",
-            params={"key": key_c, "q": query, "per_page": 8, "safesearch": "true"},
-            timeout=12
-        )
-        if rv.status_code == 200:
-            for hit in rv.json().get("hits", []):
-                tags_txt = f"{hit.get('tags', '')} {hit.get('pageURL', '')}"
-                if not _is_clean_stock_hit(tags_txt):
-                    continue
-                vids = hit.get("videos", {})
-                for k_sz in ("medium", "large", "small", "tiny"):
-                    u = vids.get(k_sz, {}).get("url")
-                    if u and u not in used_urls and _is_clean_stock_hit(tags_txt, u):
-                        used_urls.add(u)
-                        return ("video", u)
-    except Exception:
-        pass
-    try:
-        rp = requests.get(
-            "https://pixabay.com/api/",
-            params={"key": key_c, "q": query, "per_page": 8, "image_type": "photo", "safesearch": "true"},
-            timeout=12
-        )
-        if rp.status_code == 200:
-            for hit in rp.json().get("hits", []):
-                tags_txt = f"{hit.get('tags', '')} {hit.get('pageURL', '')}"
-                if not _is_clean_stock_hit(tags_txt):
-                    continue
-                u = hit.get("largeImageURL") or hit.get("webformatURL")
-                if u and u not in used_urls:
-                    used_urls.add(u)
-                    return ("photo", u)
-    except Exception:
-        pass
-    return None
-
-def render_stock_broll_zip(scenes, topic_hint, active_api_key, pexels_key, pixabay_key, is_vertical, ffmpeg_exe):
-    queries = generate_stock_search_queries(scenes, topic_hint, active_api_key)
-    out_w, out_h = (720, 1280) if is_vertical else (1280, 720)
-    clip_dur = 6.5
-    frames_n = int(clip_dur * 30)
-    work_dir = tempfile.mkdtemp()
-    zip_buf = io.BytesIO()
-    built_count = 0
-    city_real_count = 0
-    used_urls = set()
-
-    try:
-        with zipfile.ZipFile(zip_buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for idx, q_str in enumerate(queries):
-                media_item = None
-                sc_cities = _detect_cities_in_text(scenes[idx].get("spoken", ""), topic_hint)
-
-                if sc_cities:
-                    media_item = search_wikimedia_city_media(f"{sc_cities[0]} Minas Gerais", used_urls=used_urls)
-                    if not media_item:
-                        media_item = search_wikimedia_city_media(sc_cities[0], used_urls=used_urls)
-                    if media_item:
-                        city_real_count += 1
-
-                if not media_item and pexels_key:
-                    media_item = search_pexels_media(q_str, pexels_key, is_vertical=is_vertical, used_urls=used_urls)
-                if not media_item and pixabay_key:
-                    media_item = search_pixabay_media(q_str, pixabay_key, is_vertical=is_vertical, used_urls=used_urls)
-
-                if not media_item:
-                    media_item = search_wikimedia_city_media(q_str, used_urls=used_urls) or search_wikimedia_city_media("Minas Gerais cidade", used_urls=used_urls)
-
-                if not media_item and pexels_key:
-                    media_item = search_pexels_media("brazil green hills road", pexels_key, is_vertical=is_vertical, used_urls=used_urls)
-
-                out_clip = os.path.join(work_dir, f"Cena_{idx + 1:03d}.mp4")
-                ok_clip = False
-
-                if media_item:
-                    m_type, m_url = media_item
-                    raw_path = os.path.join(work_dir, f"raw_{idx}{'.mp4' if m_type == 'video' else '.jpg'}")
-                    try:
-                        r_dl = requests.get(m_url, headers={"User-Agent": "EstudioProVideoBot/4.2"}, timeout=22)
-                        if r_dl.status_code == 200 and len(r_dl.content) > 1500:
-                            with open(raw_path, "wb") as f_raw:
-                                f_raw.write(r_dl.content)
-
-                            if m_type == "video":
-                                vf_str = f"scale={out_w}:{out_h}:force_original_aspect_ratio=increase,crop={out_w}:{out_h},fps=30"
-                                cmd = [
-                                    ffmpeg_exe, "-y", "-stream_loop", "-1", "-i", raw_path, "-t", str(clip_dur),
-                                    "-vf", vf_str, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
-                                    "-an", "-movflags", "+faststart", out_clip
-                                ]
-                            else:
-                                if idx % 2 == 0:
-                                    x_expr = f"(iw-iw/zoom)*(on/{max(1, frames_n)})"
-                                    y_expr = "ih/2-(ih/zoom/2)"
-                                else:
-                                    x_expr = f"(iw-iw/zoom)*(1-(on/{max(1, frames_n)}))"
-                                    y_expr = "ih/2-(ih/zoom/2)"
-                                vf_str = (
-                                    f"scale={int(out_w*1.24)}:{int(out_h*1.24)},"
-                                    f"zoompan=z='min(zoom+0.0012,1.18)':x='{x_expr}':y='{y_expr}':d={frames_n}:s={out_w}x{out_h}:fps=30"
-                                )
-                                cmd = [
-                                    ffmpeg_exe, "-y", "-loop", "1", "-i", raw_path, "-t", str(clip_dur),
-                                    "-vf", vf_str, "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24",
-                                    "-an", "-movflags", "+faststart", out_clip
-                                ]
-                            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35)
-                            ok_clip = os.path.exists(out_clip) and os.path.getsize(out_clip) > 2000
-                    except Exception:
-                        ok_clip = False
-
-                if not ok_clip:
-                    vf_solid = f"color=c=#1e293b:s={out_w}x{out_h}:d={clip_dur}:r=30"
-                    subprocess.run(
-                        [ffmpeg_exe, "-y", "-f", "lavfi", "-i", vf_solid, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", out_clip],
-                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=25
-                    )
-                    ok_clip = os.path.exists(out_clip) and os.path.getsize(out_clip) > 1000
-
-                if ok_clip:
-                    zf.write(out_clip, arcname=f"Cena_{idx + 1:03d}.mp4")
-                    built_count += 1
-    finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
-
-    return zip_buf.getvalue(), built_count, city_real_count
-
-# ======= TRAVA UNIVERSAL v4.2: TRAVA PERSONAGENS, RECEITAS, PRATOS, PRODUTOS E OBJETOS =======
-def generate_auto_cast_dna(topic, raw_script_sample, style_choice, api_key):
-    clean_key = api_key.strip() if api_key else ""
-    if not clean_key:
-        return ""
-    p_cast = (
-        f"Analyze the topic '{topic}' and script excerpt below:\n{raw_script_sample[:1800]}\n\n"
-        f"Determine if this video features:\n"
-        f"(A) Specific recurring characters (biblical/historical figures, protagonists), OR\n"
-        f"(B) A specific dish, recipe, food item, product, vehicle, or central object.\n"
-        f"- If NEITHER (e.g., city comparison, town profile, geography, nature documentary with multiple places): output ONLY the word NONE.\n"
-        f"- If YES (A or B): write ONE concise English Visual Lock Sheet (max 42 words) defining the EXACT unchanging visual identity.\n"
-        f"Output ONLY 'NONE' or the single-line English visual lock description."
-    )
-    out, err = call_llm_text("Output ONLY 'NONE' or a concise single-line English visual consistency lock.", p_cast, clean_key, temperature=0.1)
-    if err or not out or out.strip().upper().startswith("NONE"):
-        return ""
-    return sanitize_visual_for_veo_safety(re.sub(r'[\r\n"]+', ' ', out).strip())
-
-def auto_adapt_dialogue_cast(topic, style_choice, api_key):
-    clean_key = api_key.strip() if api_key else ""
-    if not clean_key or not topic.strip():
-        return None
-    p = (
-        f"Video Topic / Story: '{topic}' | Visual Style: '{style_choice}'.\n"
-        f"Define the 2 main speaking characters for this exact theme and era.\n"
-        f"Return STRICTLY 4 lines in this exact format in English:\n"
-        f"DNA_A: <fictional character A gender, age, skin tone, exact hair, and period-accurate outfit in 25-35 words>\n"
-        f"VOICE_A: <character A voice gender, age, pitch in Hz, and tone in 10-15 words>\n"
-        f"DNA_B: <fictional character B gender, age, skin tone, exact hair, and period-accurate outfit in 25-35 words>\n"
-        f"VOICE_B: <character B voice gender, age, pitch in Hz, and tone in 10-15 words>"
-    )
-    out, err = call_llm_text("Output ONLY the 4 requested lines (DNA_A, VOICE_A, DNA_B, VOICE_B).", p, clean_key, temperature=0.2)
-    if err or not out:
-        return None
-    res = {}
-    for ln in out.splitlines():
-        for k in ("DNA_A", "VOICE_A", "DNA_B", "VOICE_B"):
-            if ln.strip().upper().startswith(k + ":"):
-                res[k] = sanitize_visual_for_veo_safety(ln.split(":", 1)[1].strip())
-    return res if ("DNA_A" in res and "DNA_B" in res) else None
-
-def generate_ai_script(title, num_scenes, lang_label, style_choice, audio_mode, aspect_framing, char_a_desc="", char_b_desc="", single_char_desc="", api_key=""):
-    lang_en = LANGUAGES[lang_label]["name_en"]
-    if "Diálogo" in audio_mode:
-        ca_info = char_a_desc.strip() if char_a_desc.strip() else f"Main Character A from '{title}' in period-accurate attire"
-        cb_info = char_b_desc.strip() if char_b_desc.strip() else f"Main Character B from '{title}' in period-accurate attire"
-        prompt_text = (
-            f"You are a master screenwriter creating an authentic, high-retention dialogue video.\n"
-            f"Story / Situation: '{title}' | Framing: {aspect_framing} | Total Scenes: EXACTLY {num_scenes} scenes (8s each).\n"
-            f"Character A: {ca_info}\nCharacter B: {cb_info}\n\n"
-            f"RULES:\n"
-            f"1. STRICT CHRONOLOGICAL PROGRESSION: Every scene MUST advance the story forward without repeating lines.\n"
-            f"2. ERA-APPROPRIATE SETTING: Set every [CENA: ...] in the authentic location of '{title}'.\n"
-            f"3. ONE SPEAKER PER SCENE: Alternate PERSONAGEM A and PERSONAGEM B speaking authentic {lang_en} (12 to 17 words).\n\n"
-            f"EXACT OUTPUT FORMAT FOR ALL {num_scenes} SCENES (separated by one blank line, ZERO blank lines inside a block):\n"
-            f"[00:00 - 00:08]\n"
-            f"[CENA: Continuous shot in the authentic setting in English, active speaker talking while listener is silent, zero text]\n"
-            f"PERSONAGEM A: Authentic line in {lang_en} (12-17 words)."
-        )
-    else:
-        if single_char_desc.strip():
-            char_hint = f"the exact subject/protagonist ({single_char_desc.strip()}) maintaining 100% identical colors and traits in every scene"
-        elif "Palito" in style_choice:
-            char_hint = "white stick figure characters dressed appropriately for the story's era"
-        elif "Cartoon" in style_choice:
-            char_hint = "3D stylized animated characters with IDENTICAL hairstyle/color in every scene and STRICTLY PERIOD-ACCURATE clothing"
-        else:
-            char_hint = "pure cinematic B-roll footage faithful to inland Minas Gerais / Brazil (ZERO TV anchors, ZERO people speaking to camera, ZERO welcome signs, ZERO family watching TV, ZERO hand writing in notebook, ZERO snow in Brazil, ZERO ocean next to trains)"
-
-        prompt_text = (
-            f"You are a master storyteller, culinary/cultural specialist, and fact-checked documentary screenwriter.\n"
-            f"Topic / Title: '{title}' | Language/Culture: {lang_en} | Total Scenes: Write EXACTLY {num_scenes} scenes (8s each).\n\n"
-            f"CRITICAL CONSISTENCY RULES:\n"
-            f"1. STRICT LINEAR CHRONOLOGY (1 TO {num_scenes}): Setup/context -> development -> climax -> final result/Call-to-Action.\n"
-            f"2. ISOLATED PROMPT MEMORY RULE: Remember the video generator sees each [CENA: ...] in isolation! In EVERY [CENA: ...], explicitly describe distinct, concrete real-world actions/scenery faithful to '{title}' without repeating identical shots.\n"
-            f"3. PURE B-ROLL & AUTHENTICITY: Visuals feature {char_hint}. NEVER show TV presenters, people doing thumbs-up, wooden signs with names, banners with text, families watching TV, hands writing in notebooks, snow in Brazil, or ocean near inland trains!\n"
-            f"4. NATIVE SPEECH: Write 14 to 18 words per LOCUÇÃO in {lang_en} (never write normal words in ALL CAPS). People on screen keep mouths closed.\n\n"
-            f"EXACT OUTPUT FORMAT FOR ALL {num_scenes} SCENES (separated by one blank line):\n"
-            f"[00:00 - 00:08]\n"
-            f"[CENA: Single continuous shot in English with concrete varied scenery faithful to '{title}', mouths closed, zero text on screen]\n"
-            f"LOCUÇÃO: Engaging narration in {lang_en} (14-18 words)."
-        )
-
-    temp_val = 0.35 if "Diálogo" in audio_mode else 0.24
-    sys_msg = "Output ONLY the requested formatted script scenes in strict linear chronological order with varied concrete visual descriptions."
-    out, err = call_llm_text(sys_msg, prompt_text, api_key, temperature=temp_val)
-    if err:
-        return "", err
-
-    lines_fixed = []
-    for ln in out.splitlines():
-        if re.match(r'^(?:LOCU[ÇC][ÃA]O|LOCUCION|NARRATION|PERSONAGEM\s*[AB12])\s*:', ln.strip(), re.IGNORECASE):
-            prefix, body = ln.split(":", 1)
-            lines_fixed.append(f"{prefix.strip()}: {fix_pronunciation(body, lang_label)}")
-        else:
-            lines_fixed.append(ln)
-    return "\n".join(lines_fixed), None
-
-def generate_seo_and_thumbnail_kit(title, script_text, lang_label, aspect_label, style_choice, char_dna, api_key):
-    lang_en = LANGUAGES[lang_label]["name_en"]
-    orient = "9:16 vertical cover (TikTok/Shorts/Reels)" if "9:16" in aspect_label else "16:9 horizontal YouTube Thumbnail"
-    seo_prompt = (
-        f"Based on the video topic '{title}' and the script below, generate a complete high-CTR publishing kit in {lang_en} "
-        f"(except the Image Prompt which MUST be in English).\n\nScript:\n{script_text[:3500]}\n\nStyle: {style_choice}\nVisual DNA: {char_dna}\n\n"
-        f"Deliver cleanly organized with these exact headings:\n"
-        f"1. 🔥 5 TÍTULOS MAGNÉTICOS DE ALTO CTR\n"
-        f"2. 📝 DESCRIÇÃO OTIMIZADA COM SEO + CAPÍTULOS (00:00)\n"
-        f"3. 🏷️ 20 TAGS DE ALTO VOLUME (comma-separated)\n"
-        f"4. 🖼️ PROMPT PRONTO PARA CAPA / THUMBNAIL ({orient}, in English, vivid visual hook, zero gibberish text)"
-    )
-    return call_llm_text("You are a YouTube & TikTok viral growth strategist.", seo_prompt, api_key, temperature=0.5)
-
-# ======= AUTO-FATIADOR + DIRETOR VISUAL B-ROLL DOCUMENTAL PURO (v4.2) =======
-def split_spoken_into_8s_chunks(spoken_text, max_words=18):
-    words_total = spoken_text.split()
-    if len(words_total) <= max_words + 2:
-        return [spoken_text.strip()]
-
-    sentences = re.split(r'(?<=[.!?])\s+', spoken_text.strip())
-    raw_chunks = []
-    for sent in sentences:
-        sent = sent.strip()
-        if not sent:
-            continue
-        if len(sent.split()) <= max_words:
-            raw_chunks.append(sent)
-        else:
-            clauses = re.split(r'(?<=[;:—,])\s+|\s+(?=—)', sent)
-            curr = ""
-            for cl in clauses:
-                cl = cl.strip()
-                if not cl:
-                    continue
-                cand = f"{curr} {cl}".strip() if curr else cl
-                if len(cand.split()) <= max_words:
-                    curr = cand
-                else:
-                    if curr:
-                        raw_chunks.append(curr)
-                    if len(cl.split()) <= max_words + 2:
-                        curr = cl
-                    else:
-                        c_words = cl.split()
-                        step = max(12, min(max_words, math.ceil(len(c_words) / math.ceil(len(c_words) / max_words))))
-                        for i in range(0, len(c_words), step):
-                            part = " ".join(c_words[i:i + step])
-                            if i + step < len(c_words):
-                                raw_chunks.append(part)
-                            else:
-                                curr = part
-            if curr:
-                raw_chunks.append(curr)
-
-    merged = []
-    for ch in raw_chunks:
-        if merged and (len(ch.split()) < 8 or len(merged[-1].split()) < 9) and (len(merged[-1].split()) + len(ch.split()) <= 22):
-            merged[-1] = f"{merged[-1]} {ch}".strip()
-        else:
-            merged.append(ch)
-    return merged
-
-def clean_visual_for_flow(vis_text):
-    if not vis_text:
-        return ""
-    v = re.sub(
-        r'(?:texto|placar|mapa|placa|letreiro|tela\s+final)[^,\]]*?(?:na tela|piscando|animado|com\s+2\s+v[íi]deos)?\s*:?\s*["“”]?.*?["“”]?(?:$|\+|/)',
-        '',
-        vis_text,
-        flags=re.IGNORECASE
-    ).strip(" /+-:,")
-    return sanitize_visual_for_veo_safety(v, is_narration_broll=True) if len(v) >= 8 else ""
-
-def looks_non_english_visual(text):
-    if not text:
-        return True
-    if re.search(r'[áàâãéêíóôõúçÁÀÂÃÉÊÍÓÔÕÚÇ]', text):
-        return True
-    pt_markers = r'\b(vista|aerea|imagem|imagens|tela|dividida|predios|cidade|ruas|morros|carretas|comercio|feiras|padarias|por do sol|camera|mostrando|pessoas|familias|centro|bairro|menino|gigante|pedra|vale|placar|decisao|bolo|cenoura|calda|placa|fabrica)\b'
-    norm_t = unicodedata.normalize('NFD', text.lower())
-    norm_t = ''.join(c for c in norm_t if unicodedata.category(c) != 'Mn')
-    return bool(re.search(pt_markers, norm_t, flags=re.IGNORECASE))
-
-def extract_scenes_for_prompts(raw_script, lang_label, preserve_1to1_blocks=False, allow_empty_speech=False):
-    if not raw_script or not raw_script.strip():
-        return []
-
-    if re.search(r'===\s*CENA\s*\d+\s*===', raw_script, re.IGNORECASE):
-        prompt_parts = re.split(r'===\s*CENA\s*\d+\s*===', raw_script, flags=re.IGNORECASE)
-        direct_scenes = []
-        for pp in prompt_parts:
-            pp = pp.strip()
-            if not pp:
-                continue
-            m_q = re.findall(r'"([^"]{3,})"', pp)
-            if m_q:
-                spoken_line = fix_pronunciation(m_q[-1].strip(), lang_label)
-                direct_scenes.append({
-                    "visual": "Cinematic continuous shot",
-                    "raw_visual_hint": "",
-                    "spoken": spoken_line,
-                    "speaker": "NARRATOR",
-                    "needs_ai_visual": False
-                })
-        if direct_scenes:
-            return direct_scenes
-
-    pre = raw_script.strip()
-    pre = re.sub(r'(?<!^)\n*(\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\])', r'\n\n\1', pre)
-    pre = re.sub(r'(\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\])\s*\n+\s*', r'\1\n', pre)
-    pre = re.sub(r'(?<!\]\n)\n*(\[(?:CENA|SCENE)\s*:)', r'\n\n\1', pre, flags=re.IGNORECASE)
-    pre = re.sub(r'(\[\d{1,2}:\d{2}\s*-\s*\d{1,2}:\d{2}\])\s*\n+\s*(\[(?:CENA|SCENE)\s*:)', r'\1\n\2', pre, flags=re.IGNORECASE)
-    pre = re.sub(
-        r'(\[(?:CENA|SCENE)\s*:[^\]]*\])\s*\n+\s*(?=(?:LOCU[ÇC][ÃA]O|LOCUCION|NARRATION|Narrador|Fala|PERSONAGEM))',
-        r'\1\n',
-        pre,
-        flags=re.IGNORECASE
-    )
-
-    blocks = re.split(r'\n\s*\n', pre.strip())
-    scenes = []
-    pending_orphan_visual = ""
-
-    for block in blocks:
-        lines = [l.strip() for l in block.splitlines() if l.strip()]
-        visual, spoken_parts, speaker_tag = "", [], "NARRATOR"
-
-        for line in lines:
-            if re.match(r'^\[?\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\]?$', line):
-                continue
-            if re.match(r'^(?:ROUND\s*\d+|ABERTURA|VEREDITO\s+FINAL|ENCERRAMENTO|INTRODU[ÇC][ÃA]O|CAP[ÍI]TULO\s*\d+|PARTE\s*\d+)\b', line, re.IGNORECASE) and ":" not in line:
-                continue
-
-            m_cena = re.search(r'^\[?(?:CENA|SCENE)\s*:\s*(.+?)\]?$', line, re.IGNORECASE)
-            m_pa = re.search(r'^PERSONAGEM\s*(?:A|1)\s*(?:\(.*?\))?\s*:\s*(.+)', line, re.IGNORECASE)
-            m_pb = re.search(r'^PERSONAGEM\s*(?:B|2)\s*(?:\(.*?\))?\s*:\s*(.+)', line, re.IGNORECASE)
-            m_loc = re.search(r'^(?:LOCU[ÇC][ÃA]O|LOCUCION|NARRATION|Narrador|Fala)\s*(?:\(.*?\))?\s*:\s*(.+)', line, re.IGNORECASE)
-
-            if m_cena:
-                visual = clean_visual_for_flow(m_cena.group(1).strip())
-            elif m_pa:
-                speaker_tag = "A"
-                spoken_parts.append(fix_pronunciation(m_pa.group(1).strip(), lang_label))
-            elif m_pb:
-                speaker_tag = "B"
-                spoken_parts.append(fix_pronunciation(m_pb.group(1).strip(), lang_label))
-            elif m_loc:
-                speaker_tag = "NARRATOR"
-                spoken_parts.append(fix_pronunciation(m_loc.group(1).strip(), lang_label))
-            else:
-                spoken_parts.append(fix_pronunciation(line, lang_label))
-
-        if not visual and pending_orphan_visual:
-            visual = pending_orphan_visual
-            pending_orphan_visual = ""
-
-        full_spoken = " ".join(p for p in spoken_parts if p).strip()
-
-        if not full_spoken and visual and not allow_empty_speech:
-            pending_orphan_visual = visual
-            continue
-        if not full_spoken and not visual:
-            continue
-
-        if preserve_1to1_blocks:
-            chunks = [full_spoken] if full_spoken else [""]
-        else:
-            chunks = split_spoken_into_8s_chunks(full_spoken, max_words=18) if full_spoken else [""]
-
-        has_user_vis = bool(visual.strip())
-
-        for c_idx, ch_txt in enumerate(chunks):
-            if not ch_txt.strip() and not allow_empty_speech:
-                continue
-            if has_user_vis:
-                if c_idx == 0 and not looks_non_english_visual(visual):
-                    varied_vis = visual
-                    needs_ai = False
-                else:
-                    varied_vis = ""
-                    needs_ai = True
-            else:
-                varied_vis = ""
-                needs_ai = True
-
-            scenes.append({
-                "visual": varied_vis,
-                "raw_visual_hint": visual if c_idx == 0 else "",
-                "spoken": ch_txt,
-                "speaker": speaker_tag,
-                "needs_ai_visual": needs_ai
-            })
-
-    return scenes
-
-def enrich_scenes_with_ai_visuals(scenes, topic_hint, style_choice, audio_mode, char_lock_desc, api_key, progress_placeholder=None):
-    pending_indices = [i for i, sc in enumerate(scenes) if sc.get("needs_ai_visual")]
-    if not pending_indices:
-        return scenes
-
-    clean_key = api_key.strip() if api_key else ""
-    is_broll_doc = ("Diálogo" not in audio_mode and "Realista" in style_choice)
-
-    if not clean_key:
-        for i in pending_indices:
-            hint = scenes[i].get("raw_visual_hint", "").strip()
-            scenes[i]["visual"] = hint if hint else "Cinematic 4K B-roll footage matching the local setting, zero text, zero presenters"
-        return scenes
-
-    if "Diálogo" in audio_mode:
-        subject_rule = f"Shot in the authentic setting and era of '{topic_hint or 'the story'}', active speaker talking while listener is silent, period-accurate attire."
-    elif char_lock_desc.strip():
-        subject_rule = (
-            f"Keep the recurring character, dish, or central subject 100% visually identical across EVERY scene ({char_lock_desc.strip()}). "
-            f"Vary camera angle and framing from the previous scene, zero snow in tropical/Brazilian cities, zero text."
-        )
-    elif "Palito" in style_choice:
-        subject_rule = "Feature simple white stick figure characters dressed appropriately for the story era with varied framing."
-    elif "Cartoon" in style_choice:
-        subject_rule = "Feature 3D stylized animated characters with IDENTICAL hair/outfit across all scenes and varied camera angles."
-    else:
-        subject_rule = (
-            "PURE CINEMATIC B-ROLL DOCUMENTARY FOOTAGE OF INLAND BRAZIL (MINAS GERAIS): Show authentic inland Brazilian cityscapes, "
-            "tree-lined avenues, central plazas, freshwater river bridges, cerrado hills, modern university buildings, agricultural fields, logistics highways, and neighborhood life matching the exact topic. "
-            "STRICTLY FORBIDDEN CLICHÉS, REPETITIONS & ARTIFACTS: NEVER repeat the same scene or subject twice across the video! "
-            "NEVER show ballot boxes or voting booths, NEVER show soccer stadiums, NEVER show Rio de Janeiro coastal cliffs, beaches, or ocean next to trains/cities, "
-            "NEVER show shop signs, hospital corridor signs, or ambulance lettering with text, NEVER use split-screen layouts, "
-            "NEVER show hands holding smartphones, NEVER repeat an office window looking at hills, a seamstress, or coffee beans on a table. "
-            "Every single shot MUST introduce a brand-new location, distinct camera movement, and unique visual subject."
-        )
-
-    batch_size = 20
-    total_batches = math.ceil(len(pending_indices) / batch_size)
-    already_used_shots = []
-
-    for b_num, start in enumerate(range(0, len(pending_indices), batch_size), 1):
-        batch_idxs = pending_indices[start:start + batch_size]
-        if progress_placeholder is not None:
-            progress_placeholder.info(f"🎬 Diretor Visual IA criando cenas 100% inéditas e fiéis ao contexto (Lote {b_num}/{total_batches})...")
-
-        lines_in = []
-        for idx in batch_idxs:
-            sc = scenes[idx]
-            hint_part = f" | Hint: {sc['raw_visual_hint']}" if sc.get("raw_visual_hint") else ""
-            lines_in.append(f"{idx + 1}|Narration: {sc['spoken']}{hint_part}")
-
-        memory_block = ""
-        if already_used_shots:
-            recent_sample = "; ".join(already_used_shots[-24:])
-            memory_block = f"\nALREADY USED SCENES IN EARLIER BATCHES (DO NOT REPEAT ANY OF THESE SUBJECTS OR LOCATIONS): {recent_sample}\n"
-
-        user_p = (
-            f"Video Overall Topic: '{topic_hint or 'Documentary / Story'}'\n"
-            f"STRICT VISUAL RULE: {subject_rule}\n"
-            f"{memory_block}\n"
-            f"For each numbered item below, write ONE distinct 8-second continuous camera shot in ENGLISH (18 to 28 words). "
-            f"Ensure EVERY shot in this list has a completely different setting, action, and camera angle from all other shots. "
-            f"ZERO on-screen text, blank storefronts with zero signs, ZERO split-screen, ZERO ballot boxes, ZERO stadiums, ZERO ocean/coastal mountains, ZERO presenters.\n\n"
-            f"Format EVERY output line strictly as:\nNUMBER|English visual shot description\n\nITEMS:\n" + "\n".join(lines_in)
-        )
-        out_txt, err = call_llm_text("You are an expert AI director for Google Veo. Output ONLY 'NUMBER|English visual description' lines with zero repeated locations.", user_p, clean_key, temperature=0.35)
-
-        parsed_map = {}
-        if not err and out_txt:
-            for ln in out_txt.splitlines():
-                m = re.match(r'^\s*(\d+)\s*\|\s*(.+)$', ln.strip())
-                if m:
-                    s_num = int(m.group(1))
-                    vis_en = sanitize_visual_for_veo_safety(re.sub(r'[\r\n"]+', ' ', m.group(2)).strip(" .-"), is_narration_broll=is_broll_doc)
-                    if len(vis_en) >= 10:
-                        parsed_map[s_num] = vis_en
-
-        for idx in batch_idxs:
-            if (idx + 1) in parsed_map:
-                chosen_vis = parsed_map[idx + 1]
-                scenes[idx]["visual"] = chosen_vis
-                scenes[idx]["needs_ai_visual"] = False
-                already_used_shots.append(" ".join(chosen_vis.split()[:8]))
-            elif not scenes[idx].get("visual"):
-                scenes[idx]["visual"] = f"Cinematic 4K B-roll shot #{idx + 1} of {topic_hint or 'inland Minas Gerais city'}, natural daylight, unique camera angle, blank storefronts, zero text"
-
-    if progress_placeholder is not None:
-        progress_placeholder.empty()
-    return scenes
-
-# ================= MOTOR LOCAL FFMPEG.WASM v4.2 (SOM AMBIENTE BAIXINHO + ZERO TRAVAMENTO RAM) =================
-FFMPEG_WASM_HTML_LINES = [
-'<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8" />',
-'<title>Estudio Pro — Montador Local FFmpeg.wasm v4.2</title>',
-'<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>',
-'<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js" onerror="var s=document.createElement(\'script\');s.src=\'https://unpkg.com/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js\';document.head.appendChild(s);"></script>',
-'<style>',
-'* { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }',
-'body { margin: 0; padding: 12px; background: #0f172a; color: #f8fafc; border-radius: 12px; }',
-'.card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }',
-'.top-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }',
-'.badge { background: #065f46; color: #6ee7b7; padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }',
-'.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }',
-'@media (max-width: 720px) { .grid2 { grid-template-columns: 1fr; } }',
-'.dropzone { border: 2px dashed #3b82f6; background: #0f172a; border-radius: 10px; padding: 15px; text-align: center; cursor: pointer; transition: 0.2s; }',
-'.dropzone:hover { border-color: #60a5fa; background: #172554; }',
-'label.lbl { display: block; font-size: 12.5px; font-weight: 600; color: #cbd5e1; margin-bottom: 5px; }',
-'textarea.script-box { width: 100%; background: #0f172a; color: #f1f5f9; border: 1px solid #475569; border-radius: 8px; padding: 8px; font-size: 12px; resize: vertical; margin-bottom: 10px; }',
-'select, input[type="range"] { width: 100%; padding: 8px; border-radius: 8px; background: #0f172a; color: #fff; border: 1px solid #475569; font-size: 13px; }',
-'.chk-row { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #e2e8f0; margin: 7px 0; cursor: pointer; }',
-'.btn-main { width: 100%; padding: 13px; border: none; border-radius: 10px; font-size: 15px; font-weight: 700; cursor: pointer; background: linear-gradient(90deg, #2563eb, #1d4ed8); color: #fff; }',
-'.btn-main:disabled { opacity: 0.55; cursor: not-allowed; }',
-'.btn-sec { background: #334155; color: #f1f5f9; border: 1px solid #475569; border-radius: 8px; padding: 7px 12px; font-size: 12px; font-weight: 600; cursor: pointer; }',
-'.prog-wrap { background: #0f172a; border-radius: 999px; height: 12px; overflow: hidden; margin: 10px 0 6px; border: 1px solid #334155; display: none; }',
-'.prog-bar { background: linear-gradient(90deg, #10b981, #3b82f6); height: 100%; width: 0%; transition: width 0.2s; }',
-'.status-txt { font-size: 13px; color: #93c5fd; min-height: 20px; margin-bottom: 6px; }',
-'.dl-box { display: none; background: #064e3b; border: 1px solid #10b981; border-radius: 10px; padding: 14px; margin-top: 12px; }',
-'.dl-grid { display: grid; grid-template-columns: 2fr 1fr; gap: 10px; margin-top: 10px; }',
-'.dl-btn { display: block; text-align: center; padding: 12px; border-radius: 8px; font-weight: 700; text-decoration: none; font-size: 14px; }',
-'.dl-mp4 { background: #10b981; color: #052e16; }',
-'.dl-srt { background: #0f172a; color: #f8fafc; border: 1px solid #34d399; }',
-'.log-box { max-height: 210px; overflow-y: auto; background: #020617; border: 1px solid #1e293b; border-radius: 8px; padding: 10px; font-family: monospace; font-size: 11.5px; color: #94a3b8; margin-top: 10px; display: none; }',
-'</style></head><body>',
-'<div class="card">',
-'  <div class="top-row">',
-'    <div>',
-'      <strong style="font-size:16px;color:#60a5fa;">⚡ Montador Local FFmpeg.wasm v4.2 (Som Ambiente Baixinho + Zero Travamento RAM)</strong>',
-'      <div style="font-size:12px;color:#94a3b8;margin-top:2px;">Une <b>950 MB+</b> sem recodificar video (-c:v copy), mantem som ambiente suave ao fundo e evita travar nos 90%! Cenas no roteiro: <b id="sc-count-lbl" style="color:#34d399;">0 cenas</b>.</div>',
-'    </div>',
-'    <div style="display:flex;gap:8px;align-items:center;">',
-'      <span class="badge">v4.2 Ambient Mix</span>',
-'      <button class="btn-sec" id="open-tab-btn">🖥️ Abrir em Aba Dedicada (+RAM)</button>',
-'    </div>',
-'  </div>',
-'  <label class="lbl">📜 Roteiro Completo OU conteúdo de <code>Prompts_Flow.txt</code> (Opcional se os clipes só tiverem som ambiente):</label>',
-'  <textarea id="inp-script" class="script-box" rows="3" placeholder="Deixe vazio para clipes externos/som ambiente, ou cole o roteiro para pareamento por voz..."></textarea>',
-'  <div class="grid2">',
-'    <div>',
-'      <label class="lbl">📦 1. Selecione o .ZIP gigante (0.9GB+) ou vários .MP4:</label>',
-'      <div class="dropzone" onclick="document.getElementById(\'inp-videos\').click()">',
-'        <input type="file" id="inp-videos" multiple accept=".zip,.mp4,video/mp4,application/zip" style="display:none" />',
-'        <div id="vid-file-label" style="font-size:13px;color:#93c5fd;font-weight:600;">Clique aqui para escolher o .ZIP ou todos os .MP4<br/><span style="font-size:11px;color:#64748b;font-weight:400;">Leitura direta no seu PC (0 bytes enviados)</span></div>',
-'      </div>',
-'      <div class="grid2" style="margin-top:10px;">',
-'        <div><label class="lbl">🎙️ 2A. Seu Áudio / Locução (Opcional):</label><input type="file" id="inp-voice" accept="audio/*" style="font-size:11.5px;width:100%;color:#cbd5e1;" /></div>',
-'        <div><label class="lbl">🎵 2B. Música de Fundo (Opcional):</label><input type="file" id="inp-bgm" accept="audio/*" style="font-size:11.5px;width:100%;color:#cbd5e1;" /></div>',
-'      </div>',
-'      <div id="amb-vol-wrap" style="margin-top:8px;">',
-'        <label class="chk-row"><input type="checkbox" id="chk-keep-ambient" checked /><span>🌿 <b>Manter som ambiente original dos vídeos baixinho</b> junto com a locução 2A</span></label>',
-'        <label class="lbl">🍃 Volume do Som Ambiente dos Clipes: <span id="amb-vol-val">14</span>%</label>',
-'        <input type="range" id="inp-amb-vol" min="4" max="45" value="14" oninput="document.getElementById(\'amb-vol-val\').innerText=this.value" />',
-'      </div>',
-'      <div id="bgm-vol-wrap" style="margin-top:8px;display:none;">',
-'        <label class="lbl">🔉 Volume da Música de Fundo: <span id="bgm-vol-val">12</span>%</label>',
-'        <input type="range" id="inp-bgm-vol" min="3" max="40" value="12" oninput="document.getElementById(\'bgm-vol-val\').innerText=this.value" />',
-'      </div>',
-'    </div>',
-'    <div>',
-'      <label class="lbl">🧭 3. Como ordenar e filtrar os clipes?</label>',
-'      <select id="sel-sort">',
-'        <option value="chron_flow">🕒 Ordem de Geração do Flow / Nome (Ideal p/ clipes com Som Ambiente!)</option>',
-'        <option value="alpha">🔢 Ordem Alfabética / Numerada (01.mp4, Cena_001...)</option>',
-'        <option value="whisper">🗣️ Pareamento IA por Voz v4.2 (Apenas p/ clipes com fala gravada)</option>',
-'      </select>',
-'      <label class="chk-row" style="margin-top:10px;"><input type="checkbox" id="chk-drop-muted" /><span>🧹 Descartar clipes mudos (<b>deixe DESMARCADO</b> para vídeos com som ambiente!)</span></label>',
-'      <label class="chk-row"><input type="checkbox" id="chk-pad-missing" checked /><span>🛡️ <b>Cobrir duração total da Locução 2A</b> (repete ciclo suave no fim se faltar vídeo, sem travar RAM!)</span></label>',
-'      <label class="chk-row"><input type="checkbox" id="chk-single-file" checked /><span>🎬 Entregar em <b>1 Único Arquivo .MP4 Completo</b></span></label>',
-'    </div>',
-'  </div>',
-'  <div style="margin-top:14px;"><button class="btn-main" id="btn-run">🚀 MONTAR VÍDEO COMPLETO SINCRONIZADO (.MP4)</button></div>',
-'  <div class="prog-wrap" id="prog-wrap"><div class="prog-bar" id="prog-bar"></div></div>',
-'  <div class="status-txt" id="status-txt"></div>',
-'  <div class="dl-box" id="dl-box">',
-'    <div id="dl-summary" style="font-weight:700;color:#6ee7b7;font-size:14px;"></div>',
-'    <div id="dl-missing" style="font-size:12px;color:#fde68a;margin-top:4px;"></div>',
-'    <div id="dl-buttons-container" class="dl-grid"></div>',
-'    <video id="preview-vid" controls style="width:100%;max-height:300px;margin-top:12px;border-radius:8px;background:#000;display:none;"></video>',
-'  </div>',
-'  <div class="log-box" id="log-box"></div>',
-'</div>',
-'<script>',
-'const CONFIG = __CONFIG_JSON__;',
-'const scriptTextarea = document.getElementById("inp-script");',
-'scriptTextarea.value = CONFIG.rawScript || "";',
-'const yieldUI = () => new Promise(r => setTimeout(r, 15));',
-'function fixPronJS(t) {',
-'  if (!t) return "";',
-'  let s = t.trim();',
-'  if (CONFIG.whisperLang === "pt") {',
-'    s = s.replace(/\\bIBGE\\b/g, "I B G E").replace(/\\bUFJF\\b/g, "U F J F").replace(/\\bUFU\\b/g, "U F U").replace(/\\bUFMG\\b/g, "U F M G").replace(/\\bIDH\\b/g, "I D H").replace(/\\bPIB\\b/g, "P I B").replace(/\\bBH\\b/g, "Belo Horizonte").replace(/\\bJF\\b/g, "Juiz de Fora").replace(/\\bMG\\b/g, "Minas Gerais").replace(/\\bBR[-\\s]*040\\b/gi, "B R zero quarenta").replace(/R\\$\\s*(\\d+)/g, "$1 reais").replace(/(\\d+)\\s*km\\b/gi, "$1 quilometros").replace(/(\\d+)\\s*%/g, "$1 por cento").replace(/\\bGoliath\\b/g, "Golias").replace(/\\bDavid\\b/g, "Davi");',
-'  }',
-'  return s.replace(/\\s+/g, " ").trim();',
-'}',
-'function splitSpoken8sJS(spokenText, maxWords = 18) {',
-'  const wordsTotal = spokenText.split(/\\s+/).filter(Boolean);',
-'  if (wordsTotal.length <= maxWords + 2) return [spokenText.trim()];',
-'  const sentences = spokenText.trim().split(/(?<=[.!?])\\s+/);',
-'  const rawChunks = [];',
-'  for (let sent of sentences) {',
-'    sent = sent.trim(); if (!sent) continue;',
-'    if (sent.split(/\\s+/).length <= maxWords) { rawChunks.push(sent); } else {',
-'      const clauses = sent.split(/(?<=[;:—,])\\s+|\\s+(?=—)/); let curr = "";',
-'      for (let cl of clauses) {',
-'        cl = cl.trim(); if (!cl) continue;',
-'        const cand = curr ? (curr + " " + cl).trim() : cl;',
-'        if (cand.split(/\\s+/).length <= maxWords) { curr = cand; } else {',
-'          if (curr) rawChunks.push(curr);',
-'          const cw = cl.split(/\\s+/);',
-'          if (cw.length <= maxWords + 2) { curr = cl; } else {',
-'            const step = Math.max(12, Math.min(maxWords, Math.ceil(cw.length / Math.ceil(cw.length / maxWords))));',
-'            for (let i = 0; i < cw.length; i += step) {',
-'              const part = cw.slice(i, i + step).join(" ");',
-'              if (i + step < cw.length) rawChunks.push(part); else curr = part;',
-'            }',
-'          }',
-'        }',
-'      }',
-'      if (curr) rawChunks.push(curr);',
-'    }',
-'  }',
-'  const merged = [];',
-'  for (const ch of rawChunks) {',
-'    const cwLen = ch.split(/\\s+/).length;',
-'    const prevLen = merged.length ? merged[merged.length - 1].split(/\\s+/).length : 99;',
-'    if (merged.length && (cwLen < 8 || prevLen < 9) && (prevLen + cwLen <= 22)) merged[merged.length - 1] = (merged[merged.length - 1] + " " + ch).trim();',
-'    else merged.push(ch);',
-'  }',
-'  return merged;',
-'}',
-'function parseScriptScenesJS(raw) {',
-'  if (!raw || !raw.trim()) return [];',
-'  if (/===\\s*CENA\\s*\\d+\\s*===/i.test(raw)) {',
-'    const parts = raw.split(/===\\s*CENA\\s*\\d+\\s*===/i).map(s => s.trim()).filter(Boolean);',
-'    const direct = [];',
-'    for (const p of parts) {',
-'      const matches = [...p.matchAll(/"([^"]{3,})"/g)];',
-'      if (matches.length > 0) direct.push({ spoken: fixPronJS(matches[matches.length - 1][1]) });',
-'    }',
-'    if (direct.length > 0) return direct;',
-'  }',
-'  let pre = raw.trim();',
-'  pre = pre.replace(/(?<!^)\\n*(\\[\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2}\\])/g, "\\n\\n$1");',
-'  pre = pre.replace(/(\\[\\d{1,2}:\\d{2}\\s*-\\s*\\d{1,2}:\\d{2}\\])\\s*\\n+\\s*/g, "$1\\n");',
-'  pre = pre.replace(/(\\[(?:CENA|SCENE)\\s*:[^\\]]*\\])\\s*\\n+\\s*(?=(?:LOCU[ÇC][ÃA]O|LOCUCION|NARRATION|Narrador|Fala|PERSONAGEM))/gi, "$1\\n");',
-'  const blocks = pre.trim().split(/\\n\\s*\\n/);',
-'  const outScenes = [];',
-'  for (const block of blocks) {',
-'    const lines = block.split(/\\r?\\n/).map(l => l.trim()).filter(Boolean);',
-'    const spokenParts = [];',
-'    for (const line of lines) {',
-'      if (/^\\[?\\d{1,2}:\\d{2}(?:\\s*-\\s*\\d{1,2}:\\d{2})?\\]?$/.test(line)) continue;',
-'      if (/^(?:ROUND\\s*\\d+|ABERTURA|VEREDITO\\s+FINAL|ENCERRAMENTO|INTRODU[ÇC][ÃA]O|CAP[ÍI]TULO\\s*\\d+|PARTE\\s*\\d+)\\b/i.test(line) && !line.includes(":")) continue;',
-'      if (/^\\[?(?:CENA|SCENE)\\s*:\\s*(.+?)\\]?$/i.test(line)) continue;',
-'      const mSpk = line.match(/^(?:PERSONAGEM\\s*(?:A|B|1|2)|LOCU[ÇC][ÃA]O|LOCUCION|NARRATION|Narrador|Fala)\\s*(?:\\(.*?\\))?\\s*:\\s*(.+)/i);',
-'      if (mSpk) spokenParts.push(fixPronJS(mSpk[1])); else spokenParts.push(fixPronJS(line));',
-'    }',
-'    const fullSpoken = spokenParts.filter(Boolean).join(" ").trim();',
-'    if (!fullSpoken) continue;',
-'    if (CONFIG.preserve1to1) { outScenes.push({ spoken: fullSpoken }); } else {',
-'      for (const ch of splitSpoken8sJS(fullSpoken, 18)) { if (ch) outScenes.push({ spoken: ch }); }',
-'    }',
-'  }',
-'  return outScenes;',
-'}',
-'function getActiveScenes() {',
-'  const edited = scriptTextarea.value.trim();',
-'  if (!edited) return [];',
-'  if (edited === (CONFIG.rawScript || "").trim() && CONFIG.scenes && CONFIG.scenes.length) return CONFIG.scenes;',
-'  return parseScriptScenesJS(edited);',
-'}',
-'function refreshSceneBadge() { document.getElementById("sc-count-lbl").innerText = getActiveScenes().length + " cenas"; }',
-'refreshSceneBadge(); scriptTextarea.addEventListener("input", refreshSceneBadge);',
-'document.getElementById("sel-sort").addEventListener("change", (e) => {',
-'  if (e.target.value === "whisper") document.getElementById("chk-drop-muted").checked = true;',
-'  else document.getElementById("chk-drop-muted").checked = false;',
-'});',
-'document.getElementById("inp-bgm").addEventListener("change", (e) => { document.getElementById("bgm-vol-wrap").style.display = e.target.files.length ? "block" : "none"; });',
-'document.getElementById("inp-videos").addEventListener("change", (e) => {',
-'  const files = [...e.target.files]; if (!files.length) return;',
-'  const totalMB = (files.reduce((acc, f) => acc + f.size, 0) / 1048576).toFixed(1);',
-'  document.getElementById("vid-file-label").innerHTML = "✅ <b>" + files.length + " arquivo(s) (" + totalMB + " MB)</b><br/><span style=\'font-size:11px;color:#34d399;\'>Pronto para colar sem upload!</span>";',
-'});',
-'document.getElementById("open-tab-btn").addEventListener("click", () => {',
-'  scriptTextarea.textContent = scriptTextarea.value;',
-'  const blob = new Blob([document.documentElement.outerHTML], { type: "text/html;charset=utf-8" });',
-'  window.open(URL.createObjectURL(blob), "_blank");',
-'});',
-'function logMsg(msg) {',
-'  const lb = document.getElementById("log-box"); lb.style.display = "block";',
-'  const div = document.createElement("div"); div.textContent = "[" + new Date().toLocaleTimeString() + "] " + msg;',
-'  lb.appendChild(div); lb.scrollTop = lb.scrollHeight;',
-'}',
-'function setProgress(pct, text) {',
-'  document.getElementById("prog-wrap").style.display = "block";',
-'  document.getElementById("prog-bar").style.width = Math.min(100, Math.max(0, pct)) + "%";',
-'  document.getElementById("status-txt").innerText = text;',
-'}',
-'function normalizeText(str) {',
-'  if (!str) return "";',
-'  return str.toLowerCase().normalize("NFD").replace(/[\\u0300-\\u036f]/g, "").replace(/[^a-z0-9\\s]/g, " ").replace(/\\s+/g, " ").trim();',
-'}',
-'function levenshteinRatio(a, b) {',
-'  if (!a && !b) return 100; if (!a || !b) return 0;',
-'  const m = a.length, n = b.length, dp = new Uint16Array(n + 1);',
-'  for (let j = 0; j <= n; j++) dp[j] = j;',
-'  for (let i = 1; i <= m; i++) {',
-'    let prev = dp[0]; dp[0] = i;',
-'    for (let j = 1; j <= n; j++) {',
-'      const temp = dp[j], cost = a[i - 1] === b[j - 1] ? 0 : 1;',
-'      dp[j] = Math.min(dp[j] + 1, dp[j - 1] + 1, prev + cost); prev = temp;',
-'    }',
-'  }',
-'  return ((m + n - dp[n]) / (m + n)) * 100;',
-'}',
-'function tokenSortRatio(a, b) {',
-'  return levenshteinRatio(a.split(" ").filter(Boolean).sort().join(" "), b.split(" ").filter(Boolean).sort().join(" "));',
-'}',
-'function encodeMonoWav12k(int16Samples, sampleRate) {',
-'  const buffer = new ArrayBuffer(44 + int16Samples.length * 2), view = new DataView(buffer);',
-'  const writeStr = (off, s) => { for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i)); };',
-'  writeStr(0, "RIFF"); view.setUint32(4, 36 + int16Samples.length * 2, true); writeStr(8, "WAVE"); writeStr(12, "fmt ");',
-'  view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);',
-'  view.setUint32(24, sampleRate, true); view.setUint32(28, sampleRate * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);',
-'  writeStr(36, "data"); view.setUint32(40, int16Samples.length * 2, true);',
-'  for (let i = 0, offset = 44; i < int16Samples.length; i++, offset += 2) view.setInt16(offset, int16Samples[i], true);',
-'  return new Blob([buffer], { type: "audio/wav" });',
-'}',
-'function formatSrtTime(secFloat) {',
-'  const ms = Math.round((secFloat - Math.floor(secFloat)) * 1000), sInt = Math.floor(secFloat);',
-'  const hrs = Math.floor(sInt / 3600), mins = Math.floor((sInt % 3600) / 60), secs = sInt % 60;',
-'  return String(hrs).padStart(2, "0") + ":" + String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0") + "," + String(ms).padStart(3, "0");',
-'}',
-'function buildSrt(orderedItems, scenes) {',
-'  let curr = 0.0, idx = 1; const blocks = [];',
-'  for (let i = 0; i < orderedItems.length; i++) {',
-'    const it = orderedItems[i], dur = it.duration > 0.5 ? it.duration : 8.0;',
-'    let txt = (it.matchedSceneIdx !== null && scenes[it.matchedSceneIdx]) ? scenes[it.matchedSceneIdx].spoken : "";',
-'    if (!txt && it.transcript && !it.transcript.startsWith("(")) txt = it.transcript;',
-'    if (txt) {',
-'      const words = txt.split(/\\s+/);',
-'      if (words.length > 9) {',
-'        const mid = Math.floor(words.length / 2), half = dur / 2.0;',
-'        blocks.push((idx++) + "\\n" + formatSrtTime(curr) + " --> " + formatSrtTime(curr + half - 0.08) + "\\n" + words.slice(0, mid).join(" ") + "\\n");',
-'        blocks.push((idx++) + "\\n" + formatSrtTime(curr + half) + " --> " + formatSrtTime(curr + dur - 0.12) + "\\n" + words.slice(mid).join(" ") + "\\n");',
-'      } else {',
-'        blocks.push((idx++) + "\\n" + formatSrtTime(curr) + " --> " + formatSrtTime(curr + dur - 0.12) + "\\n" + txt + "\\n");',
-'      }',
-'    }',
-'    curr += dur;',
-'  }',
-'  return blocks.join("\\n");',
-'}',
-
-'function assignClipsExclusivelyJS(clips, scenes, endKeywords, dropUnmatched, padMissingSlots) {',
-'  const numScenes = scenes.length;',
-'  if (!numScenes) {',
-'    const kept = clips.filter(c => !dropUnmatched || !c.isMuted);',
-'    kept.sort((a, b) => a.dateMs - b.dateMs || a.name.localeCompare(b.name, undefined, { numeric: true }));',
-'    kept.forEach(c => { c.matchedSceneIdx = null; c.score = 100; });',
-'    return { kept, discardedCount: clips.length - kept.length, missingScenes: [], paddedCount: 0 };',
-'  }',
-'  const sceneNorms = scenes.map(s => normalizeText(s.spoken || "")), wordFreq = {};',
-'  const sceneWordSets = sceneNorms.map(sn => {',
-'    const ws = new Set(sn.split(" ").filter(w => w.length >= 4));',
-'    ws.forEach(w => { wordFreq[w] = (wordFreq[w] || 0) + 1; }); return ws;',
-'  });',
-'  const bestScorePerClip = new Float32Array(clips.length), bestScenePerClip = new Int32Array(clips.length).fill(-1), pairs = [];',
-'  clips.forEach((clip, cIdx) => {',
-'    clip.tNorm = normalizeText(clip.transcript || "");',
-'    if (clip.isMuted || !clip.tNorm || clip.tNorm.length < 5) return;',
-'    const tWords = new Set(clip.tNorm.split(" ").filter(w => w.length >= 4));',
-'    const hasEndKw = endKeywords.some(kw => clip.tNorm.includes(kw));',
-'    let maxSc = 0, maxIdx = -1;',
-'    sceneNorms.forEach((sNorm, sIdx) => {',
-'      if (!sNorm) return;',
-'      let score = (levenshteinRatio(clip.tNorm, sNorm) * 0.62) + (tokenSortRatio(clip.tNorm, sNorm) * 0.38);',
-'      let rareBonus = 0;',
-'      tWords.forEach(w => { if (sceneWordSets[sIdx].has(w)) rareBonus += (wordFreq[w] === 1 ? 8.5 : (wordFreq[w] === 2 ? 3.5 : 0)); });',
-'      score = Math.min(100, score + Math.min(22, rareBonus));',
-'      if (hasEndKw && sIdx === numScenes - 1) score = Math.min(100, score + 18);',
-'      else if (hasEndKw && sIdx < numScenes - 2) score -= 25;',
-'      if (score > maxSc) { maxSc = score; maxIdx = sIdx; }',
-'      pairs.push({ score, cIdx, sIdx });',
-'    });',
-'    bestScorePerClip[cIdx] = maxSc; bestScenePerClip[cIdx] = maxIdx;',
-'  });',
-'  pairs.sort((a, b) => b.score - a.score);',
-'  const assigned = new Map(), sceneToClipMap = new Map(), acceptedClipsList = [];',
-'  for (const p of pairs) {',
-'    if (p.score < 50.0) break;',
-'    if (assigned.has(p.cIdx) || sceneToClipMap.has(p.sIdx)) continue;',
-'    if (p.sIdx !== bestScenePerClip[p.cIdx] && p.score < (bestScorePerClip[p.cIdx] - 7.5)) continue;',
-'    const candNorm = clips[p.cIdx].tNorm; let isClone = false;',
-'    for (const prev of acceptedClipsList) {',
-'      if (Math.max(levenshteinRatio(candNorm, prev.tNorm), tokenSortRatio(candNorm, prev.tNorm)) >= 68.0) {',
-'        if (levenshteinRatio(sceneNorms[p.sIdx], sceneNorms[prev.sIdx]) < 75.0) { isClone = true; break; }',
-'      }',
-'    }',
-'    if (isClone) continue;',
-'    assigned.set(p.cIdx, p); sceneToClipMap.set(p.sIdx, clips[p.cIdx]);',
-'    acceptedClipsList.push({ cIdx: p.cIdx, sIdx: p.sIdx, tNorm: candNorm });',
-'  }',
-'  let discardedCount = 0;',
-'  const unusedUniqueExtras = [];',
-'  clips.forEach((clip, cIdx) => {',
-'    if (assigned.has(cIdx)) {',
-'      const m = assigned.get(cIdx); clip.position = m.sIdx; clip.matchedSceneIdx = m.sIdx; clip.score = Math.round(m.score * 10) / 10;',
-'    } else {',
-'      discardedCount++;',
-'      if (!clip.isMuted && clip.tNorm && clip.tNorm.length >= 5) {',
-'        const isDupOfAccepted = acceptedClipsList.some(prev => Math.max(levenshteinRatio(clip.tNorm, prev.tNorm), tokenSortRatio(clip.tNorm, prev.tNorm)) >= 68.0);',
-'        if (!isDupOfAccepted) {',
-'          unusedUniqueExtras.push(clip);',
-'          acceptedClipsList.push({ cIdx: cIdx, sIdx: -1, tNorm: clip.tNorm });',
-'        }',
-'      }',
-'    }',
-'  });',
-'  const missingScenes = []; for (let i = 0; i < numScenes; i++) { if (!sceneToClipMap.has(i)) missingScenes.push(i + 1); }',
-'  let kept = [], paddedCount = 0;',
-'  if (padMissingSlots && sceneToClipMap.size > 0) {',
-'    let extraPtr = 0;',
-'    for (let i = 0; i < numScenes; i++) {',
-'      if (sceneToClipMap.has(i)) {',
-'        kept.push(sceneToClipMap.get(i));',
-'      } else if (extraPtr < unusedUniqueExtras.length) {',
-'        const exClip = unusedUniqueExtras[extraPtr++];',
-'        paddedCount++;',
-'        kept.push({ name: "Extra_Inedito_Cena_" + (i + 1) + "_" + exClip.name, duration: exClip.duration || 8.0, byteLength: exClip.byteLength || 0, sizeHint: exClip.sizeHint || 0, matchedSceneIdx: i, score: 0, transcript: "(Clipe inedito do pacote usado na lacuna)", getUint8: exClip.getUint8 });',
-'      }',
-'    }',
-'  } else {',
-'    clips.forEach((clip, cIdx) => { if (assigned.has(cIdx)) kept.push(clip); else if (!dropUnmatched && !clip.isMuted) { clip.position = 99999 + cIdx; clip.matchedSceneIdx = null; clip.score = 0; kept.push(clip); } });',
-'    kept.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name, undefined, { numeric: true }));',
-'  }',
-'  return { kept, discardedCount, missingScenes, paddedCount };',
-'}',
-'let CACHED_CORE_BLOB_URL = null, CACHED_WASM_BLOB_URL = null;',
-'async function fetchAsBlobUrl(url, mimeType) {',
-'  const resp = await fetch(url); if (!resp.ok) throw new Error("HTTP " + resp.status);',
-'  return URL.createObjectURL(new Blob([await resp.arrayBuffer()], { type: mimeType }));',
-'}',
-'async function createFreshFFmpegSingleThread() {',
-'  if (!window.FFmpeg || !window.FFmpeg.createFFmpeg) throw new Error("FFmpeg CDN nao carregou.");',
-'  if (!CACHED_CORE_BLOB_URL || !CACHED_WASM_BLOB_URL) {',
-'    const cdns = ["https://cdn.jsdelivr.net/npm/@ffmpeg/core-st@0.11.1/dist", "https://unpkg.com/@ffmpeg/core-st@0.11.1/dist"];',
-'    for (const base of cdns) {',
-'      try {',
-'        CACHED_CORE_BLOB_URL = await fetchAsBlobUrl(base + "/ffmpeg-core.js", "text/javascript");',
-'        CACHED_WASM_BLOB_URL = await fetchAsBlobUrl(base + "/ffmpeg-core.wasm", "application/wasm"); break;',
-'      } catch (e) {}',
-'    }',
-'  }',
-'  const ffmpeg = window.FFmpeg.createFFmpeg({ mainName: "main", corePath: CACHED_CORE_BLOB_URL, wasmPath: CACHED_WASM_BLOB_URL, workerPath: CACHED_CORE_BLOB_URL, log: false });',
-'  await ffmpeg.load(); return ffmpeg;',
-'}',
-'async function runFFmpegSafe(ffInstance, argsArray) {',
-'  try { await ffInstance.run(...argsArray); } catch (err) {',
-'    const msg = String((err && (err.message || err)) || "");',
-'    if (msg.includes("exit(0)") || (err && err.status === 0)) return;',
-'    throw err;',
-'  }',
-'}',
-'function safeCloseFFmpeg(ff) { if (ff) { try { ff.exit(); } catch (e) {} } }',
-'async function joinScenesIntoSingleMp4(clipsSlice, voiceFile, bgmFile, bgmVol, keepAmbient, ambVol, padToVoice, progStart, progSpan, labelPrefix) {',
-'  const batchSize = 18, numBatches = Math.ceil(clipsSlice.length / batchSize), tsChunks = []; let totalTsBytes = 0;',
-'  for (let b = 0; b < numBatches; b++) {',
-'    const sub = clipsSlice.slice(b * batchSize, (b + 1) * batchSize);',
-'    setProgress(progStart + ((b + 1) / numBatches) * (progSpan * 0.70), "⚡ " + labelPrefix + "Colando lote " + (b + 1) + "/" + numBatches + " (" + sub.length + " cenas)...");',
-'    await yieldUI();',
-'    let ffBatch = await createFreshFFmpegSingleThread();',
-'    try {',
-'      const concatLines = [];',
-'      for (let k = 0; k < sub.length; k++) { const fn = "in_" + k + ".mp4"; ffBatch.FS("writeFile", fn, await sub[k].getUint8()); concatLines.push("file \'" + fn + "\'"); }',
-'      ffBatch.FS("writeFile", "list.txt", new TextEncoder().encode(concatLines.join("\\n")));',
-'      await runFFmpegSafe(ffBatch, ["-fflags", "+genpts", "-f", "concat", "-safe", "0", "-i", "list.txt", "-c", "copy", "-bsf:v", "h264_mp4toannexb", "-f", "mpegts", "batch.ts"]);',
-'      const tsCopy = ffBatch.FS("readFile", "batch.ts").slice(); tsChunks.push(tsCopy); totalTsBytes += tsCopy.byteLength;',
-'    } finally { safeCloseFFmpeg(ffBatch); }',
-'  }',
-'  setProgress(progStart + progSpan * 0.78, "🔗 " + labelPrefix + "Empacotando .MP4 continuo (-c:v copy)..."); await yieldUI();',
-'  let mergedTs = new Uint8Array(totalTsBytes), offset = 0;',
-'  for (let i = 0; i < tsChunks.length; i++) { mergedTs.set(tsChunks[i], offset); offset += tsChunks[i].byteLength; tsChunks[i] = null; }',
-'  let ffMux = await createFreshFFmpegSingleThread(), finalBytes = null, hasBaseAudio = true;',
-'  try {',
-'    ffMux.FS("writeFile", "all.ts", mergedTs); mergedTs = null;',
-'    const muxArgs = totalTsBytes > 300 * 1048576 ? ["-fflags", "+genpts", "-i", "all.ts", "-c", "copy", "-bsf:a", "aac_adtstoasc", "joined.mp4"] : ["-fflags", "+genpts", "-i", "all.ts", "-c", "copy", "-bsf:a", "aac_adtstoasc", "-movflags", "+faststart", "joined.mp4"];',
-'    try {',
-'      await runFFmpegSafe(ffMux, muxArgs);',
-'    } catch (eNoAud) {',
-'      hasBaseAudio = false;',
-'      await runFFmpegSafe(ffMux, ["-fflags", "+genpts", "-i", "all.ts", "-c:v", "copy", "-an", "joined.mp4"]);',
-'    }',
-'    if (!voiceFile && !bgmFile) return new Blob([ffMux.FS("readFile", "joined.mp4")], { type: "video/mp4" });',
-'    finalBytes = ffMux.F
+exec(compile(_zlib.decompress(base64.b64decode(_CORE_V42_B64)).decode('utf-8'), '<estudio_pro_v42>', 'exec'), globals())
+# FIM DO ARQUIVO SAAS ULTIMATE v4.2 COMPLETO
